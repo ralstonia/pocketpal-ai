@@ -193,6 +193,10 @@ class PalRepository {
               LocalPal.safeStringify(generationSettings);
             record.pact = LocalPal.safeStringify(palData.pact);
             record.greeting = LocalPal.safeStringify(palData.greeting);
+            // Absent voiceEnabled stays null (reads as enabled); absent
+            // ttsEngine stays undefined (follows the app-wide voice).
+            record.voiceEnabled = palData.voiceEnabled === false ? false : true;
+            record.ttsEngine = palData.ttsEngine;
           });
       });
 
@@ -302,6 +306,12 @@ class PalRepository {
           }
           if (updates.greeting !== undefined) {
             record.greeting = LocalPal.safeStringify(updates.greeting);
+          }
+          if (updates.voiceEnabled !== undefined) {
+            record.voiceEnabled = updates.voiceEnabled;
+          }
+          if (updates.ttsEngine !== undefined) {
+            record.ttsEngine = updates.ttsEngine;
           }
         });
       });
