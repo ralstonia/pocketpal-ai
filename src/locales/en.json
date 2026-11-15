@@ -960,6 +960,13 @@
         "promptModelRequired": "Prompt generation model is required when using AI prompt"
       },
       "talents": "Talents",
+      "voice": {
+        "sectionLabel": "Voice",
+        "speakLabel": "Speak responses aloud",
+        "speakDescription": "Read this pal's replies aloud with on-device text-to-speech.",
+        "engineLabel": "TTS engine",
+        "engineDefaultOption": "Follow app voice"
+      },
       "talentNames": {
         "render_html": "HTML preview",
         "calculate": "Math expressions",
