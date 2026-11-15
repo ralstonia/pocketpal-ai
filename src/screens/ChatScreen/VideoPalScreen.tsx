@@ -3,13 +3,14 @@ import {View, StyleSheet} from 'react-native';
 import {observer} from 'mobx-react';
 import {ChatView, EmbeddedVideoView} from '../../components';
 import {PalSheet} from '../../components/PalsSheets';
-import {L10nContext, UserContext, safeAlert, randId} from '../../utils';
+import {L10nContext, UserContext, safeAlert} from '../../utils';
 import {modelStore, palStore, ttsStore} from '../../store';
 import {Pal} from '../../types/pal';
 import 'react-native-get-random-values';
 import {user as defaultUser} from '../../utils/chat';
 
 import {hasVideoCapability} from '../../utils/pal-capabilities';
+import {VideoPalTtsSession} from '../../utils/videoPalTts';
 
 interface VideoPalScreenProps {
   activePal: Pal;
@@ -215,16 +216,11 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
       // Get the system prompt from the active VideoPal
       const systemPrompt = activeVideoPal?.systemPrompt || '';
 
-      // TTS is a downstream consumer of text. It should work regardless of
-      // whether the text was generated from text, image, or video input.
-      // Each analysis cycle is one streaming "message" for the TTS hooks:
-      // the store closes the prior cycle's stream (and audio) when the new
-      // one opens, so only the latest description is spoken.
-      const palSpeaks =
-        activeVideoPal != null && activeVideoPal.voiceEnabled !== false;
-      const ttsMessageId = `videopal-${randId()}`;
-      let ttsOpened = false;
-      let ttsSpokenText = '';
+      // TTS is a downstream consumer of text: the Video Pal speaks its
+      // generated reply the same way text Pals do (see VideoPalTtsSession).
+      const ttsSession = new VideoPalTtsSession(
+        activeVideoPal != null && activeVideoPal.voiceEnabled !== false,
+      );
 
       try {
         // Start the completion with the base64 image using the user-editable prompt
@@ -237,42 +233,16 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
             if (!isStoppingCamera) {
               setResponseText(prev => prev + token);
             }
-            // Feed the delta into the TTS streaming session. The stream
-            // opens on the FIRST token; the store buffers on sentence
-            // boundaries and no-ops chunks when no stream is open (e.g.
-            // the Pal is muted or no voice is set up). The store also
-            // closes the prior cycle's stream (and audio) when a new one
-            // starts, so only the latest description is spoken.
-            if (palSpeaks && !isStoppingCamera) {
-              if (!ttsOpened) {
-                ttsOpened = true;
-                ttsStore.onAssistantMessageStart(ttsMessageId);
-              }
-              ttsStore.onAssistantMessageChunk(ttsMessageId, token);
-              ttsSpokenText += token;
-            }
+            ttsSession.onToken(isStoppingCamera ? '' : token);
           },
           onComplete: text => {
             // This is called when the entire completion is done
             // We don't need to set the text again as we've been building it token by token
-            if (palSpeaks) {
-              // Finalize the streaming session (flushes the tail after the
-              // last sentence boundary), or speak the full text via the
-              // replay path when no stream ever opened.
-              ttsStore.onAssistantMessageComplete(
-                ttsMessageId,
-                text || ttsSpokenText,
-                {hadReasoning: false},
-              );
-            }
+            ttsSession.onComplete(text);
           },
           onError: error => {
             console.error('Error processing image:', error);
-            if (palSpeaks && ttsSpokenText.length > 0) {
-              ttsStore.stop('video_error').catch(err => {
-                console.warn('[VideoPalScreen] TTS stop on error failed:', err);
-              });
-            }
+            ttsSession.onError();
           },
         });
       } catch (error) {
