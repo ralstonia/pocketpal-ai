@@ -1606,6 +1606,8 @@
       "vi": "Vietnamese"
     },
     "toggleAutoSpeakLabel": "Toggle auto-speak",
+    "sessionSpeakLabel": "Speak replies in this chat",
+    "sessionMuteLabel": "Mute replies in this chat",
     "openSettingsLabel": "TTS settings",
     "playMessageLabel": "Play message",
     "stopMessageLabel": "Stop message",

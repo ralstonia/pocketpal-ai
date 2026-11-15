@@ -441,8 +441,7 @@ export class TTSStore {
     }
     return (
       this.voiceOutputActive ||
-      (this.isTTSAvailable &&
-        (this.sessionSpeakOn ?? this.autoSpeakEnabled))
+      (this.isTTSAvailable && (this.sessionSpeakOn ?? this.autoSpeakEnabled))
     );
   }
 
