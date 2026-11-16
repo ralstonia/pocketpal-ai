@@ -113,4 +113,33 @@ describe('VideoPalTtsSession', () => {
     const secondId = tts.onAssistantMessageStart.mock.calls[1][0];
     expect(firstId).not.toBe(secondId);
   });
+  it('ignores late tokens and completion after cancellation before the first token', () => {
+    const session = new VideoPalTtsSession(true);
+    session.onError();
+    session.onToken('Late reply.');
+    session.onComplete('Late reply.');
+
+    expect(tts.onAssistantMessageStart).not.toHaveBeenCalled();
+    expect(tts.onAssistantMessageChunk).not.toHaveBeenCalled();
+    expect(tts.onAssistantMessageComplete).not.toHaveBeenCalled();
+  });
+
+  it('does not reopen speech after cancellation during a reply', () => {
+    const session = new VideoPalTtsSession(true);
+    session.onToken('Partial');
+    session.onError();
+    jest.clearAllMocks();
+    session.onToken(' late token');
+    session.onComplete('Partial late token');
+
+    expect(tts.onAssistantMessageChunk).not.toHaveBeenCalled();
+    expect(tts.onAssistantMessageComplete).not.toHaveBeenCalled();
+  });
+  it('stops completion-only replay on cancellation too', () => {
+    const session = new VideoPalTtsSession(true);
+    session.onComplete('A reply delivered without token callbacks.');
+    session.onError();
+
+    expect(tts.stop).toHaveBeenCalledWith('video_error');
+  });
 });

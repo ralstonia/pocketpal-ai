@@ -1,4 +1,10 @@
-import React, {useState, useCallback, useContext, useEffect} from 'react';
+import React, {
+  useState,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+} from 'react';
 import {View, StyleSheet} from 'react-native';
 import {observer} from 'mobx-react';
 import {ChatView, EmbeddedVideoView} from '../../components';
@@ -29,6 +35,10 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
   const [lastAnalysisTime, setLastAnalysisTime] = useState(0);
   const [isStoppingCamera, setIsStoppingCamera] = useState(false);
 
+  // Refs invalidate callbacks synchronously when a camera run ends.
+  const cameraActiveRef = useRef(false);
+  const ttsSessionRef = useRef<VideoPalTtsSession | null>(null);
+
   // State for pal sheet
   const [isPalSheetVisible, setIsPalSheetVisible] = useState(false);
 
@@ -38,6 +48,18 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
     activePal && hasVideoCapability(activePal)
       ? activePal
       : palStore.pals.find(p => hasVideoCapability(p));
+
+  useEffect(() => {
+    return () => {
+      const wasActive = cameraActiveRef.current;
+      cameraActiveRef.current = false;
+      ttsSessionRef.current?.onError();
+      ttsSessionRef.current = null;
+      if (wasActive) {
+        modelStore.abortActiveGeneration();
+      }
+    };
+  }, [activeVideoPal?.id]);
 
   // Initialize captureInterval from the active VideoPal
   useEffect(() => {
@@ -133,6 +155,7 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
         return;
       }
 
+      cameraActiveRef.current = true;
       setIsCameraActive(true);
     } catch (error) {
       console.error('Error checking multimodal capability:', error);
@@ -146,6 +169,9 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
 
   // Handle stopping the camera
   const handleStopCamera = useCallback(() => {
+    cameraActiveRef.current = false;
+    ttsSessionRef.current?.onError();
+    ttsSessionRef.current = null;
     setIsStoppingCamera(true);
 
     modelStore.abortActiveGeneration();
@@ -194,7 +220,7 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
   const handleImageCapture = useCallback(
     async (imageBase64: string) => {
       // Don't process if we're stopping the camera
-      if (isStoppingCamera) {
+      if (!cameraActiveRef.current || isStoppingCamera) {
         return;
       }
 
@@ -222,6 +248,10 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
         activeVideoPal != null && activeVideoPal.voiceEnabled !== false,
       );
 
+      ttsSessionRef.current = ttsSession;
+      const isCurrent = () =>
+        cameraActiveRef.current && ttsSessionRef.current === ttsSession;
+
       try {
         // Start the completion with the base64 image using the user-editable prompt
         await modelStore.startImageCompletion({
@@ -230,23 +260,30 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
           systemMessage: systemPrompt,
           onToken: token => {
             // Only update response text if we're not stopping the camera
-            if (!isStoppingCamera) {
+            if (isCurrent()) {
               setResponseText(prev => prev + token);
+              ttsSession.onToken(token);
             }
-            ttsSession.onToken(isStoppingCamera ? '' : token);
           },
           onComplete: text => {
             // This is called when the entire completion is done
             // We don't need to set the text again as we've been building it token by token
-            ttsSession.onComplete(text);
+            if (isCurrent()) {
+              ttsSession.onComplete(text);
+            }
           },
           onError: error => {
             console.error('Error processing image:', error);
-            ttsSession.onError();
+            if (isCurrent()) {
+              ttsSession.onError();
+            }
           },
         });
       } catch (error) {
         console.error('Error processing image:', error);
+        if (isCurrent()) {
+          ttsSession.onError();
+        }
       }
     },
     [

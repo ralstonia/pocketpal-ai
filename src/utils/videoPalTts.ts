@@ -24,13 +24,14 @@ import {randId} from './index';
 export class VideoPalTtsSession {
   private readonly messageId = `videopal-${randId()}`;
   private opened = false;
+  private cancelled = false;
   private spokenText = '';
 
   constructor(private readonly speak: boolean) {}
 
   /** Per-token delta from the vision completion stream. */
   onToken(token: string) {
-    if (!this.speak || !token) {
+    if (this.cancelled || !this.speak || !token) {
       return;
     }
     if (!this.opened) {
@@ -43,21 +44,24 @@ export class VideoPalTtsSession {
 
   /** Full completion text (or the accumulated deltas) at stream end. */
   onComplete(text?: string) {
-    if (!this.speak) {
+    if (this.cancelled || !this.speak) {
       return;
     }
     // Finalize the streaming session (flushes the tail after the last
     // sentence boundary), or speak the full text via the replay path when
     // no stream ever opened.
-    ttsStore.onAssistantMessageComplete(
-      this.messageId,
-      text || this.spokenText,
-      {hadReasoning: false},
-    );
+    this.spokenText = text || this.spokenText;
+    ttsStore.onAssistantMessageComplete(this.messageId, this.spokenText, {
+      hadReasoning: false,
+    });
   }
 
   /** Aborted / failed run — stop buffered audio instead of playing on. */
   onError() {
+    if (this.cancelled) {
+      return;
+    }
+    this.cancelled = true;
     if (!this.speak || this.spokenText.length === 0) {
       return;
     }
