@@ -14,6 +14,7 @@
 		212EA6EA37D90DE18EF6282E /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
 		3B10D24523854FB69C0BBFD0 /* Fraunces-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = EF0088E7A2A54A98B6421742 /* Fraunces-Regular.ttf */; };
 		3EDC514D4078B7A89BED1E2B /* LlamaMetalGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6CA3E88E37942C2F4847E70 /* LlamaMetalGateTests.swift */; };
+		4569A390397FBA2F8A0AE95D /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65F7EC90931C94F59ABA0F36 /* SceneDelegate.swift */; };
 		468C5914EED04BB8A4C21D62 /* Inter-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 31A359F6A91445EA88D5326B /* Inter-Medium.ttf */; };
 		525EFBDA6DC64C2BBE87063A /* JetBrainsMono-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 9FFFE5CF13C04970AB5BF8BF /* JetBrainsMono-Medium.ttf */; };
 		64C7CA9A61E64268BEC1A3BE /* Inter-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 1C8910232AC14C2091248E32 /* Inter-Bold.ttf */; };
@@ -72,6 +73,7 @@
 		5BE9178918FB554430859394 /* Pods_PocketPalTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_PocketPalTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		5CA7744EABD04174A8E4568B /* Fraunces-Italic.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "Fraunces-Italic.ttf"; path = "../src/assets/fonts/Fraunces-Italic.ttf"; sourceTree = "<group>"; };
 		5D438B7E51F640E5B4532B88 /* Inter-Regular.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 9; includeInIndex = 0; lastKnownFileType = unknown; name = "Inter-Regular.ttf"; path = "../src/assets/fonts/Inter-Regular.ttf"; sourceTree = "<group>"; };
+		65F7EC90931C94F59ABA0F36 /* SceneDelegate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = PocketPal/SceneDelegate.swift; sourceTree = "<group>"; };
 		7545B8526CB62FD9736F06EE /* Pods-PocketPal-PocketPalTests.profiling.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PocketPal-PocketPalTests.profiling.xcconfig"; path = "Target Support Files/Pods-PocketPal-PocketPalTests/Pods-PocketPal-PocketPalTests.profiling.xcconfig"; sourceTree = "<group>"; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = PocketPal/AppDelegate.swift; sourceTree = "<group>"; };
 		7679C04803B13C51110CF733 /* Pods-PocketPal-PocketPalTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PocketPal-PocketPalTests.release.xcconfig"; path = "Target Support Files/Pods-PocketPal-PocketPalTests/Pods-PocketPal-PocketPalTests.release.xcconfig"; sourceTree = "<group>"; };
@@ -176,6 +178,7 @@
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
 				A81001122E92E09800935976 /* PocketPal-Bridging-Header.h */,
+				65F7EC90931C94F59ABA0F36 /* SceneDelegate.swift */,
 			);
 			name = PocketPal;
 			sourceTree = "<group>";
@@ -601,6 +604,7 @@
 				A8B4FFD92EA5731700CD3B4C /* PalEntity.swift in Sources */,
 				761780ED2CA45674006654EE /* AppDelegate.swift in Sources */,
 				957BAF347AA43EA61C0B1EC2 /* LlamaMetalGate.swift in Sources */,
+				4569A390397FBA2F8A0AE95D /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
