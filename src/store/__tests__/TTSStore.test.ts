@@ -582,6 +582,52 @@ describe('TTSStore', () => {
     });
   });
 
+  it('does not start replay after a stop during its initial stop wait', async () => {
+    const store = await makeStore();
+    store.setCurrentVoice(SYSTEM_VOICE);
+    let finishStop!: () => void;
+    mockSystemStop.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          finishStop = resolve;
+        }),
+    );
+    const playing = store.play('cancelled-replay', 'Must stay silent');
+    await store.stop();
+    finishStop();
+    await playing;
+
+    expect(mockSystemPlay).not.toHaveBeenCalled();
+    expect(store.playbackState.mode).toBe('idle');
+  });
+
+  it('stops the replay engine even when the app-wide voice changes', async () => {
+    const store = await makeStore();
+    store.setCurrentVoice(KOKORO_VOICE);
+    let finish!: () => void;
+    mockSystemPlay.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          finish = resolve;
+        }),
+    );
+    const playing = store.play('override-replay', 'Hello', {
+      voiceOverride: SYSTEM_VOICE,
+    });
+    await flush();
+    expect(mockSystemPlay).toHaveBeenCalled();
+    store.setCurrentVoice(SUPERTONIC_VOICE);
+    mockSystemStop.mockClear();
+    mockSupertonicStop.mockClear();
+
+    await store.stop();
+
+    expect(mockSystemStop).toHaveBeenCalledTimes(1);
+    expect(mockSupertonicStop).not.toHaveBeenCalled();
+    finish();
+    await playing;
+  });
+
   describe('streaming callbacks', () => {
     const setupEligible = async () => {
       const store = await makeStore();
@@ -3195,14 +3241,20 @@ describe('per-Pal voice resolution (resolvePalVoice)', () => {
     mockSystemGetVoices.mockResolvedValue([]);
   });
 
-  it('returns the app-wide voice when the Pal pins no engine', async () => {
+  it('leaves the voice override unset when the Pal pins no engine', async () => {
     const store = makeStore();
     store.currentVoice = SYSTEM_VOICE;
 
-    await expect(store.resolvePalVoice(null)).resolves.toStrictEqual(
-      SYSTEM_VOICE,
-    );
-    await expect(store.resolvePalVoice({})).resolves.toStrictEqual(
+    await expect(store.resolvePalVoice(null)).resolves.toBeNull();
+    await expect(store.resolvePalVoice({})).resolves.toBeNull();
+  });
+
+  it('resolves an explicit Pal voice before an app-wide voice is configured', async () => {
+    const store = makeStore();
+    store.currentVoice = null;
+    mockSystemGetVoices.mockResolvedValueOnce([SYSTEM_VOICE]);
+
+    await expect(store.resolvePalVoice({ttsEngine: 'system'})).resolves.toBe(
       SYSTEM_VOICE,
     );
   });

@@ -109,6 +109,11 @@ export const ChatScreen: React.FC = observer(() => {
   // session muted; otherwise the toggle defers to the app auto-speak pref.
   React.useEffect(() => {
     ttsStore.syncSessionSpeakForPal(activePal);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatSessionStore.activeSessionId, activePalId, activePal?.voiceEnabled]);
+
+  React.useEffect(() => {
+    ttsStore.setPalVoiceOverride(null);
     let cancelled = false;
     ttsStore.resolvePalVoice(activePal).then(voice => {
       if (!cancelled) {
@@ -119,7 +124,7 @@ export const ChatScreen: React.FC = observer(() => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activePalId, activePal?.ttsEngine, activePal?.voiceEnabled]);
+  }, [activePalId, activePal?.ttsEngine, ttsStore.currentVoice]);
 
   const voiceControls = useMemo(
     () => ({tapCloud, toggleMute, end}),

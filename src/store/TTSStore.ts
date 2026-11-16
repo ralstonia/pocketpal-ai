@@ -173,6 +173,10 @@ export class TTSStore {
    * override). NOT persisted; falls back to `currentVoice` when null.
    */
   palVoiceOverride: Voice | null = null;
+
+  // Replay/preview may use a different engine from the Settings voice.
+  private playbackVoice: Voice | null = null;
+  private stopGeneration = 0;
   /**
    * Supertonic diffusion-step count. Persisted so a user's quality
    * preference survives restart. Missing values default to 5 on first load.
@@ -576,7 +580,11 @@ export class TTSStore {
   ): Promise<Voice | null> {
     const base = this.currentVoice;
     const wanted = pal?.ttsEngine;
-    if (!base || !wanted || wanted === base.engine) {
+    // An unpinned Pal must keep following currentVoice as settings change.
+    if (!wanted) {
+      return null;
+    }
+    if (wanted === base?.engine) {
       return base;
     }
     if (wanted === 'system') {
@@ -769,8 +777,10 @@ export class TTSStore {
    * Stop any in-flight playback and reset state to idle.
    */
   async stop(by = 'other'): Promise<void> {
+    this.stopGeneration += 1;
     const state = this.playbackState;
-    const voice = this.currentVoice;
+    const voice = this.playbackVoice ?? this.currentVoice;
+    this.playbackVoice = null;
     vtrace('tts.stop', {by, mode: state.mode});
     let settle = () => {};
     const settled = new Promise<void>(resolve => (settle = resolve));
@@ -820,7 +830,12 @@ export class TTSStore {
       return;
     }
 
-    await this.stop();
+    const stopping = this.stop();
+    const generation = this.stopGeneration;
+    await stopping;
+    if (generation !== this.stopGeneration) {
+      return;
+    }
 
     const {text: cleanText, hadNonEmptyThink} = ThinkingStripper.stripFinal(
       text,
@@ -831,6 +846,7 @@ export class TTSStore {
       : cleanText;
 
     const playing = runInAction(() => {
+      this.playbackVoice = voice;
       this.playbackState = {mode: 'playing', messageId};
       return this.playbackState;
     });
@@ -857,6 +873,7 @@ export class TTSStore {
     } finally {
       runInAction(() => {
         if (this.playbackState === playing) {
+          this.playbackVoice = null;
           this.playbackState = {mode: 'idle'};
         }
       });
@@ -879,8 +896,14 @@ export class TTSStore {
       return;
     }
     const messageId = previewMessageId(voice);
-    await this.stop();
+    const stopping = this.stop();
+    const generation = this.stopGeneration;
+    await stopping;
+    if (generation !== this.stopGeneration) {
+      return;
+    }
     const playing = runInAction(() => {
+      this.playbackVoice = voice;
       this.playbackState = {mode: 'playing', messageId};
       return this.playbackState;
     });
@@ -906,6 +929,7 @@ export class TTSStore {
     } finally {
       runInAction(() => {
         if (this.playbackState === playing) {
+          this.playbackVoice = null;
           this.playbackState = {mode: 'idle'};
         }
       });

@@ -154,7 +154,10 @@ class MockTTSStore {
     );
     this.resolvePalVoice = jest.fn(async (pal?: any) => {
       const wanted = pal?.ttsEngine;
-      if (!wanted || wanted === this.currentVoice?.engine) {
+      if (!wanted) {
+        return null;
+      }
+      if (wanted === this.currentVoice?.engine) {
         return this.currentVoice;
       }
       return {id: `${wanted}-voice`, name: wanted, engine: wanted};
