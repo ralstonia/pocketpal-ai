@@ -310,7 +310,7 @@ class PalRepository {
           if (updates.voiceEnabled !== undefined) {
             record.voiceEnabled = updates.voiceEnabled;
           }
-          if (updates.ttsEngine !== undefined) {
+          if (Object.prototype.hasOwnProperty.call(updates, 'ttsEngine')) {
             record.ttsEngine = updates.ttsEngine;
           }
         });
