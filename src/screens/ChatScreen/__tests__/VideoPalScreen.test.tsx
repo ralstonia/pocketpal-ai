@@ -239,6 +239,21 @@ describe('VideoPalScreen', () => {
       expect(modelStore.abortActiveGeneration).toHaveBeenCalledTimes(1);
     });
 
+    it('closes the old camera session when switching Video Pals', async () => {
+      const {getByLabelText, getByTestId, queryByTestId, rerender} =
+        openCamera();
+      fireEvent.press(getByLabelText('Start video analysis'));
+      await waitFor(() => expect(getByTestId('close-button')).toBeTruthy());
+
+      rerender(
+        <VideoPalScreen activePal={makeVideoPal({id: 'another-video-pal'})} />,
+      );
+
+      await waitFor(() => expect(queryByTestId('close-button')).toBeNull());
+      expect(getByLabelText('Start video analysis')).toBeTruthy();
+      expect(modelStore.abortActiveGeneration).toHaveBeenCalledTimes(1);
+    });
+
     it.each(['close', 'unmount'])(
       'ignores late speech callbacks after %s',
       async end => {

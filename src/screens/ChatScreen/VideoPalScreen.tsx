@@ -50,6 +50,9 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
       : palStore.pals.find(p => hasVideoCapability(p));
 
   useEffect(() => {
+    // Switching Video Pals ends the previous camera session visibly too.
+    setIsCameraActive(false);
+    setResponseText('');
     return () => {
       const wasActive = cameraActiveRef.current;
       cameraActiveRef.current = false;
