@@ -1,4 +1,4 @@
-import React, {useState, useCallback} from 'react';
+import React, {useState, useCallback, useEffect} from 'react';
 import {
   View,
   Text,
@@ -14,8 +14,11 @@ import {companionColors} from '../theme/colors';
 import {EyeOrb} from '../components/EyeOrb';
 import {SettingsSheet} from '../components/SettingsSheet';
 import {modelStore} from '../../store/ModelStore';
+import {ttsStore} from '../../store/TTSStore';
+import {getEngine} from '../../services/tts';
 import {downloadManager} from '../../services/downloads';
 import {LOOKIE_DEFAULT_MODEL} from '../../store/builtinPalModels';
+import {companionSettings} from '../store/companionSettings';
 
 interface WelcomeScreenProps {
   onStartSession: () => void;
@@ -28,15 +31,77 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
 
     const targetModel = LOOKIE_DEFAULT_MODEL;
     const storeModel = modelStore.models.find(m => m.id === targetModel.id);
-    const isDownloaded = storeModel?.isDownloaded ?? false;
-    const isDownloading = downloadManager.isDownloading(targetModel.id);
-    const progress = storeModel?.progress ?? 0;
+    const projModelId = targetModel.defaultProjectionModel;
+    const projModel = modelStore.models.find(m => m.id === projModelId);
+
+    const isModelDownloaded = storeModel?.isDownloaded ?? false;
+    const isProjectorDownloaded = projModel?.isDownloaded ?? false;
+    const isVisionReady = isModelDownloaded && isProjectorDownloaded;
+
+    // Speech readiness: true if a real voice is selected or text-only mode explicitly opted
+    const isVoiceReady =
+      ttsStore.currentVoice !== null || companionSettings.textOnlyFallback;
+    const isReady = isVisionReady && isVoiceReady;
+
+    const isDownloadingModel =
+      downloadManager.isDownloading(targetModel.id) ||
+      (projModelId ? downloadManager.isDownloading(projModelId) : false);
+    const isDownloadingVoice = ttsStore.phononDownloadState === 'downloading';
+    const isDownloading = isDownloadingModel || isDownloadingVoice;
+
+    // ModelStore writes 0-100 percentage directly
+    const rawProgress = storeModel?.progress ?? 0;
+    const progressPercent = Math.min(100, Math.max(0, Math.round(rawProgress)));
+
+    // Initialize speech store and auto-select / provision a voice on clean install
+    useEffect(() => {
+      let isMounted = true;
+      const initSpeech = async () => {
+        try {
+          await ttsStore.init();
+          if (!ttsStore.currentVoice) {
+            // Check if Phonon is installed
+            const phononEngine = getEngine('phonon');
+            const phononInstalled = await phononEngine.isInstalled();
+            if (phononInstalled) {
+              const voices = await phononEngine.getVoices();
+              if (voices.length > 0 && isMounted) {
+                ttsStore.setCurrentVoice(voices[0]);
+                return;
+              }
+            }
+
+            // Check system voice fallback
+            const sysEngine = getEngine('system');
+            const sysVoices = await sysEngine.getVoices();
+            if (sysVoices.length > 0 && isMounted) {
+              ttsStore.setCurrentVoice(sysVoices[0]);
+            }
+          }
+        } catch (err) {
+          console.warn('[WelcomeScreen] Failed to init speech store:', err);
+        }
+      };
+
+      initSpeech();
+      return () => {
+        isMounted = false;
+      };
+    }, []);
 
     const handleStartPress = useCallback(async () => {
-      if (!isDownloaded) {
+      if (!isVisionReady) {
         Alert.alert(
           'Model Required',
-          'Please complete the on-device model setup before starting a session.',
+          'Please complete the on-device vision model and projector download before starting.',
+        );
+        return;
+      }
+
+      if (!isVoiceReady) {
+        Alert.alert(
+          'Voice Required',
+          'Please download the Phonon voice or select an offline system voice before starting.',
         );
         return;
       }
@@ -57,19 +122,41 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
         onStartSession();
       } catch (err: any) {
         console.warn('Camera permission check failed:', err);
-        // Fallback attempt to start session
         onStartSession();
       }
-    }, [isDownloaded, onStartSession]);
+    }, [isVisionReady, isVoiceReady, onStartSession]);
 
     const handleDownload = useCallback(async () => {
       setDownloadError(null);
       try {
+        // 1. Download multimodal vision model and matching projection model
         await modelStore.downloadHFModel(
           targetModel.hfModel!,
           targetModel.hfModelFile!,
           {enableVision: true},
         );
+
+        // 2. Provision speech if no voice is available yet
+        if (!ttsStore.currentVoice) {
+          try {
+            await ttsStore.downloadPhonon();
+            const phononEngine = getEngine('phonon');
+            const voices = await phononEngine.getVoices();
+            if (voices.length > 0) {
+              ttsStore.setCurrentVoice(voices[0]);
+            }
+          } catch (voiceErr: any) {
+            console.warn(
+              '[WelcomeScreen] Phonon download failed, falling back to system voice:',
+              voiceErr,
+            );
+            const sysEngine = getEngine('system');
+            const sysVoices = await sysEngine.getVoices();
+            if (sysVoices.length > 0) {
+              ttsStore.setCurrentVoice(sysVoices[0]);
+            }
+          }
+        }
       } catch (err: any) {
         setDownloadError(
           err?.message || 'Download failed. Please check network connection.',
@@ -78,10 +165,18 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
     }, [targetModel]);
 
     const handleCancelDownload = useCallback(() => {
-      if (isDownloading) {
+      if (isDownloadingModel) {
         modelStore.cancelDownload(targetModel.id);
+        if (projModelId) {
+          modelStore.cancelDownload(projModelId);
+        }
       }
-    }, [isDownloading, targetModel.id]);
+    }, [isDownloadingModel, targetModel.id, projModelId]);
+
+    const handleEnableTextOnly = useCallback(() => {
+      companionSettings.setTextOnlyFallback(true);
+      companionSettings.setMuted(true);
+    }, []);
 
     return (
       <SafeAreaView style={styles.container}>
@@ -118,33 +213,41 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
             </View>
             <Text style={styles.setupDescription}>
               Runs SmolVLM-500M and local neural speech entirely on your phone.
-              One-time download: ~545 MB. No cloud accounts, subscriptions, or
-              telemetry.
+              One-time download: ~545 MB vision pair + 67 MB voice. No cloud
+              accounts, subscriptions, or telemetry.
             </Text>
 
-            {/* Model Status Section */}
+            {/* Model & Voice Status Section */}
             <View style={styles.modelStatusSection}>
-              {isDownloaded ? (
+              {isReady ? (
                 <View style={styles.readyBadge}>
                   <Text style={styles.readyBadgeText}>
-                    ✓ Model ready on device
+                    ✓ Vision model and voice ready on device
                   </Text>
+                  {ttsStore.currentVoice && (
+                    <Text style={styles.voiceInfoText}>
+                      Voice: {ttsStore.currentVoice.name} (
+                      {ttsStore.currentVoice.engine})
+                    </Text>
+                  )}
                 </View>
               ) : isDownloading ? (
                 <View style={styles.downloadProgressContainer}>
                   <View style={styles.progressHeader}>
                     <Text style={styles.progressLabel}>
-                      Downloading model assets...
+                      {isDownloadingVoice
+                        ? 'Downloading voice assets...'
+                        : 'Downloading vision pair...'}
                     </Text>
                     <Text style={styles.progressPercent}>
-                      {Math.round(progress * 100)}%
+                      {progressPercent}%
                     </Text>
                   </View>
                   <View style={styles.progressBarTrack}>
                     <View
                       style={[
                         styles.progressBarFill,
-                        {width: `${Math.round(progress * 100)}%`},
+                        {width: `${progressPercent}%`},
                       ]}
                     />
                   </View>
@@ -161,17 +264,35 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
                   {downloadError && (
                     <Text style={styles.errorText}>{downloadError}</Text>
                   )}
+
                   <TouchableOpacity
                     style={styles.downloadBtn}
                     onPress={handleDownload}
                     accessibilityRole="button"
-                    accessibilityLabel="Download on-device model">
+                    accessibilityLabel="Download on-device model and voice">
                     <Text style={styles.downloadBtnText}>
                       {downloadError
                         ? 'Retry Download'
-                        : 'Download Model (~545 MB)'}
+                        : 'Download Model & Voice (~612 MB)'}
                     </Text>
                   </TouchableOpacity>
+
+                  {/* Surface text-only recovery if voice setup fails */}
+                  {isVisionReady && !isVoiceReady && (
+                    <TouchableOpacity
+                      style={styles.textOnlyFallbackBtn}
+                      onPress={handleEnableTextOnly}
+                      accessibilityRole="button"
+                      accessibilityLabel="Continue in text-only mode">
+                      <Text style={styles.textOnlyFallbackText}>
+                        Continue in Text-Only Mode (Muted)
+                      </Text>
+                      <Text style={styles.textOnlyDisclaimer}>
+                        *Text-only mode allows visual preview but does not
+                        satisfy spoken acceptance.
+                      </Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
               )}
             </View>
@@ -180,24 +301,23 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
           {/* Primary Action Button */}
           <View style={styles.actionSection}>
             <TouchableOpacity
-              style={[
-                styles.primaryBtn,
-                !isDownloaded && styles.primaryBtnDisabled,
-              ]}
+              style={[styles.startBtn, !isReady && styles.startBtnDisabled]}
               onPress={handleStartPress}
-              disabled={!isDownloaded}
               accessibilityRole="button"
-              accessibilityLabel="Let's take a look: start camera companion session">
+              accessibilityLabel="Start companion session">
               <Text
                 style={[
-                  styles.primaryBtnText,
-                  !isDownloaded && styles.primaryBtnTextDisabled,
+                  styles.startBtnText,
+                  !isReady && styles.startBtnTextDisabled,
                 ]}>
-                Let’s take a look
+                Start Companion
               </Text>
             </TouchableOpacity>
-            <Text style={styles.cameraNote}>
-              Camera permission is requested when starting.
+
+            <Text style={styles.privacyStatement}>
+              All vision inference and speech synthesis happen completely
+              offline on this device. No images, audio or transcripts leave your
+              phone.
             </Text>
           </View>
         </ScrollView>
@@ -205,10 +325,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
         {/* Settings & Privacy Sheet */}
         <SettingsSheet
           visible={showSettings}
-          isMuted={false}
-          cooldownDurationMs={3000}
-          onToggleVoice={() => {}}
-          onSelectCooldown={() => {}}
+          isMuted={companionSettings.isMuted}
+          cooldownDurationMs={companionSettings.cooldownDurationMs}
+          onToggleVoice={enabled => companionSettings.setMuted(!enabled)}
+          onSelectCooldown={ms => companionSettings.setCooldownDuration(ms)}
           onClose={() => setShowSettings(false)}
         />
       </SafeAreaView>
@@ -222,203 +342,228 @@ const styles = StyleSheet.create({
     backgroundColor: companionColors.background,
   },
   scrollContent: {
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
     paddingBottom: 40,
-    flexGrow: 1,
-    justifyContent: 'space-between',
   },
   topHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingTop: 12,
+    paddingVertical: 12,
   },
   appBadge: {
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '700',
     letterSpacing: 1.2,
-    color: companionColors.primary,
-    backgroundColor: companionColors.accentLime,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    color: companionColors.accentCoral,
+    backgroundColor: 'rgba(238, 129, 92, 0.12)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: 6,
   },
   settingsIconBtn: {
-    minHeight: 48,
-    minWidth: 48,
-    justifyContent: 'center',
-    alignItems: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    backgroundColor: 'rgba(37, 55, 46, 0.08)',
   },
   settingsIconText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
-    color: companionColors.primaryDark,
+    color: companionColors.forestDeep,
   },
   eyeSection: {
     alignItems: 'center',
-    marginTop: 20,
+    marginTop: 24,
     marginBottom: 28,
   },
   appName: {
-    fontSize: 28,
-    fontWeight: '800',
+    fontSize: 26,
+    fontWeight: '700',
     color: companionColors.textPrimary,
-    marginTop: 18,
-    letterSpacing: -0.5,
+    marginTop: 16,
+    letterSpacing: -0.3,
   },
   tagline: {
     fontSize: 15,
-    lineHeight: 22,
+    color: companionColors.textMuted,
     textAlign: 'center',
-    color: companionColors.textSecondary,
     marginTop: 8,
-    paddingHorizontal: 16,
+    paddingHorizontal: 20,
+    lineHeight: 22,
   },
   setupCard: {
     backgroundColor: companionColors.surface,
     borderRadius: 16,
     padding: 20,
+    marginBottom: 24,
     borderWidth: 1,
-    borderColor: companionColors.border,
+    borderColor: 'rgba(37, 55, 46, 0.08)',
     shadowColor: '#000',
-    shadowOpacity: 0.04,
     shadowOffset: {width: 0, height: 2},
+    shadowOpacity: 0.05,
     shadowRadius: 8,
-    elevation: 1,
+    elevation: 2,
   },
   setupHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginBottom: 8,
   },
   setupTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: companionColors.textPrimary,
+    fontSize: 17,
+    fontWeight: '600',
+    color: companionColors.forestDeep,
   },
   setupBadge: {
     fontSize: 11,
-    fontWeight: '700',
-    color: companionColors.primary,
-    backgroundColor: 'rgba(52, 103, 71, 0.12)',
+    fontWeight: '600',
+    color: companionColors.forestMid,
+    backgroundColor: companionColors.accentLime,
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingVertical: 3,
     borderRadius: 6,
   },
   setupDescription: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: companionColors.textSecondary,
-    marginTop: 8,
+    fontSize: 14,
+    color: companionColors.textMuted,
+    lineHeight: 20,
+    marginBottom: 16,
   },
   modelStatusSection: {
-    marginTop: 16,
+    marginTop: 4,
   },
   readyBadge: {
     backgroundColor: 'rgba(52, 103, 71, 0.1)',
-    borderRadius: 10,
     paddingVertical: 12,
     paddingHorizontal: 16,
+    borderRadius: 10,
     alignItems: 'center',
   },
   readyBadgeText: {
+    color: companionColors.forestMid,
     fontSize: 14,
-    fontWeight: '700',
-    color: companionColors.primary,
+    fontWeight: '600',
+  },
+  voiceInfoText: {
+    color: companionColors.textMuted,
+    fontSize: 12,
+    marginTop: 4,
   },
   downloadProgressContainer: {
-    marginTop: 8,
+    paddingVertical: 8,
   },
   progressHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 6,
+    marginBottom: 8,
   },
   progressLabel: {
     fontSize: 13,
-    color: companionColors.textSecondary,
+    color: companionColors.textMuted,
   },
   progressPercent: {
     fontSize: 13,
-    fontWeight: '700',
-    color: companionColors.primary,
+    fontWeight: '600',
+    color: companionColors.forestDeep,
   },
   progressBarTrack: {
     height: 8,
-    backgroundColor: companionColors.surfaceVariant,
+    backgroundColor: 'rgba(37, 55, 46, 0.08)',
     borderRadius: 4,
     overflow: 'hidden',
+    marginBottom: 12,
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: companionColors.primary,
+    backgroundColor: companionColors.accentLime,
     borderRadius: 4,
   },
   cancelDownloadBtn: {
-    marginTop: 10,
     alignSelf: 'center',
-    padding: 8,
-    minHeight: 48,
-    justifyContent: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 14,
   },
   cancelDownloadText: {
     fontSize: 13,
-    color: companionColors.accentTerracotta,
-    fontWeight: '600',
+    color: companionColors.accentCoral,
+    fontWeight: '500',
   },
   downloadActionContainer: {
-    marginTop: 4,
+    alignItems: 'center',
   },
   downloadBtn: {
-    height: 48,
-    backgroundColor: companionColors.primary,
-    borderRadius: 10,
+    backgroundColor: companionColors.forestMid,
+    paddingVertical: 14,
+    paddingHorizontal: 24,
+    borderRadius: 12,
+    width: '100%',
     alignItems: 'center',
-    justifyContent: 'center',
   },
   downloadBtnText: {
+    color: companionColors.surface,
     fontSize: 15,
-    fontWeight: '700',
-    color: companionColors.white,
+    fontWeight: '600',
+  },
+  textOnlyFallbackBtn: {
+    marginTop: 12,
+    alignItems: 'center',
+    padding: 8,
+  },
+  textOnlyFallbackText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: companionColors.accentCoral,
+  },
+  textOnlyDisclaimer: {
+    fontSize: 11,
+    color: companionColors.textMuted,
+    textAlign: 'center',
+    marginTop: 4,
   },
   errorText: {
+    color: companionColors.accentCoral,
     fontSize: 13,
-    color: companionColors.error,
-    marginBottom: 8,
+    marginBottom: 10,
+    textAlign: 'center',
   },
   actionSection: {
-    marginTop: 32,
     alignItems: 'center',
   },
-  primaryBtn: {
-    height: 56,
-    width: '100%',
-    backgroundColor: companionColors.primaryDark,
+  startBtn: {
+    backgroundColor: companionColors.accentLime,
+    paddingVertical: 16,
+    paddingHorizontal: 32,
     borderRadius: 14,
+    width: '100%',
     alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#25372E',
-    shadowOpacity: 0.18,
-    shadowOffset: {width: 0, height: 4},
-    shadowRadius: 10,
+    shadowColor: '#000',
+    shadowOffset: {width: 0, height: 2},
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
     elevation: 3,
   },
-  primaryBtnDisabled: {
-    backgroundColor: companionColors.border,
+  startBtnDisabled: {
+    backgroundColor: 'rgba(37, 55, 46, 0.12)',
     shadowOpacity: 0,
     elevation: 0,
   },
-  primaryBtnText: {
-    fontSize: 18,
+  startBtnText: {
+    fontSize: 17,
     fontWeight: '700',
-    color: companionColors.accentLime,
+    color: companionColors.forestDeep,
+    letterSpacing: 0.3,
   },
-  primaryBtnTextDisabled: {
+  startBtnTextDisabled: {
     color: companionColors.textMuted,
   },
-  cameraNote: {
+  privacyStatement: {
     fontSize: 12,
     color: companionColors.textMuted,
-    marginTop: 10,
+    textAlign: 'center',
+    marginTop: 16,
+    paddingHorizontal: 16,
+    lineHeight: 18,
   },
 });

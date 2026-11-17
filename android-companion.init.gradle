@@ -7,6 +7,8 @@ gradle.beforeProject { project ->
             android.defaultConfig.ndk.abiFilters.add('arm64-v8a')
             android.sourceSets.getByName('prod').res.srcDir('/Users/ramn/opencoder/builds/companion-preview/android-res-overlay')
         }
+    }
+    project.pluginManager.withPlugin('com.facebook.react') {
         def react = project.extensions.getByName('react')
         react.nodeExecutableAndArgs.set(['node', '--max-old-space-size=4096'])
         react.extraPackagerArgs.set(['--max-workers', '1'])

@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   SafeAreaView,
   AppState,
+  AppStateStatus,
   ActivityIndicator,
 } from 'react-native';
 import {observer} from 'mobx-react';
@@ -28,6 +29,9 @@ import {resizeAndEncodeImage} from '../utils/imageResize';
 import {modelStore} from '../../store/ModelStore';
 import {ttsStore} from '../../store/TTSStore';
 import {LOOKIE_DEFAULT_MODEL} from '../../store/builtinPalModels';
+import {chatSessionRepository} from '../../repositories/ChatSessionRepository';
+import {defaultCompletionParams} from '../../utils/completionSettingsVersions';
+import {companionSettings} from '../store/companionSettings';
 
 interface LiveSessionScreenProps {
   onEndSession: () => void;
@@ -38,9 +42,18 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
     const [showTranscript, setShowTranscript] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
     const [isModelReady, setIsModelReady] = useState(false);
+    const [isCameraReady, setIsCameraReady] = useState(false);
+    const [isForeground, setIsForeground] = useState(
+      AppState.currentState === 'active',
+    );
     const [initError, setInitError] = useState<string | null>(null);
 
+    const currentAppState = useRef<AppStateStatus>(
+      (AppState.currentState || 'active') as AppStateStatus,
+    );
     const cameraRef = useRef<Camera>(null);
+    const activeGenPromiseRef = useRef<Promise<string> | null>(null);
+
     const devices = useCameraDevices();
     const device: CameraDevice | undefined =
       getCameraDevice(devices, 'back') ?? devices[0];
@@ -49,8 +62,8 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
     const visionAdapter: VisionAdapter = useMemo(
       () => ({
         captureFrame: async () => {
-          if (!cameraRef.current) {
-            throw new Error('Camera hardware not available');
+          if (!cameraRef.current || !isCameraReady) {
+            throw new Error('Camera hardware not available or not ready');
           }
           // Take camera photo without shutter sound
           const photo = await cameraRef.current.takePhoto({
@@ -68,33 +81,51 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
           };
         },
         generateDescription: async (base64Image, onToken, signal) => {
-          let fullText = '';
-          await modelStore.startImageCompletion({
-            prompt:
-              'Describe what you see in the photo in one or two short, observant sentences.',
-            image_path: base64Image,
-            systemMessage:
-              'You are an observant, calm companion. Describe what you see in the camera frame concisely in one or two plain sentences. Ground your output only in visible content, acknowledge uncertainty, and do not guess unclear text.',
-            onToken: token => {
-              if (signal?.aborted) return;
-              fullText += token;
-              onToken?.(token);
-            },
-            onComplete: text => {
-              if (signal?.aborted) return;
-              if (text) fullText = text;
-            },
-            onError: err => {
-              throw err;
-            },
-          });
-          return fullText;
+          const genPromise = (async () => {
+            let fullText = '';
+            await modelStore.startImageCompletion({
+              prompt:
+                'Describe what you see in the photo in one or two short, observant sentences.',
+              image_path: base64Image,
+              systemMessage:
+                'You are an observant, calm companion. Describe what you see in the camera frame concisely in one or two plain sentences. Ground your output only in visible content, acknowledge uncertainty, and do not guess unclear text.',
+              onToken: token => {
+                if (signal?.aborted) return;
+                fullText += token;
+                onToken?.(token);
+              },
+              onComplete: text => {
+                if (signal?.aborted) return;
+                if (text) fullText = text;
+              },
+              onError: err => {
+                throw err;
+              },
+            });
+            return fullText;
+          })();
+
+          activeGenPromiseRef.current = genPromise;
+          try {
+            return await genPromise;
+          } finally {
+            if (activeGenPromiseRef.current === genPromise) {
+              activeGenPromiseRef.current = null;
+            }
+          }
         },
         abortGeneration: async () => {
           modelStore.abortActiveGeneration();
+          if (activeGenPromiseRef.current) {
+            try {
+              await activeGenPromiseRef.current;
+            } catch {
+              // Settle on abort without throwing
+            }
+          }
         },
       }),
-      [],
+      [isCameraReady],
     );
 
     const speechAdapter: SpeechAdapter = useMemo(
@@ -116,18 +147,31 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
         new CompanionSessionController({
           visionAdapter,
           speechAdapter,
-          defaultCooldownMs: 3000,
+          defaultCooldownMs: companionSettings.cooldownDurationMs,
           inferenceTimeoutMs: 30000,
         }),
       [visionAdapter, speechAdapter],
     );
 
-    // Initialize the model context on mount
+    // Sync settings store with controller
+    useEffect(() => {
+      controller.setMuted(companionSettings.isMuted);
+      controller.setCooldownDuration(companionSettings.cooldownDurationMs);
+    }, [controller]);
+
+    // Initialize model context and enforce concise completion settings
     useEffect(() => {
       let isCancelled = false;
 
       const initModel = async () => {
         try {
+          // Enforce bounded, concise generation settings via supported ChatSessionRepository API
+          await chatSessionRepository.saveGlobalCompletionSettings({
+            ...defaultCompletionParams,
+            n_predict: 64,
+            temperature: 0.2,
+          });
+
           const targetModel = LOOKIE_DEFAULT_MODEL;
 
           // Find projection model
@@ -148,7 +192,14 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
 
           if (isCancelled) return;
           setIsModelReady(true);
-          controller.startSession();
+
+          // Gate startup on foreground state
+          if (currentAppState.current === 'active') {
+            controller.startSession();
+          } else {
+            // Finished in background: stay paused until explicit foreground resume
+            controller.startSession({startPaused: true});
+          }
         } catch (err: any) {
           console.error('[LiveSessionScreen] Model init failed:', err);
           if (!isCancelled) {
@@ -161,6 +212,8 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
 
       // Listen to app state changes for backgrounding
       const appStateSub = AppState.addEventListener('change', nextState => {
+        currentAppState.current = nextState;
+        setIsForeground(nextState === 'active');
         controller.handleAppStateChange(nextState);
       });
 
@@ -218,7 +271,13 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
             ref={cameraRef}
             style={StyleSheet.absoluteFill}
             device={device}
-            isActive={!controller.isPaused}
+            isActive={
+              isForeground &&
+              isModelReady &&
+              isCameraReady &&
+              !controller.isPaused
+            }
+            onInitialized={() => setIsCameraReady(true)}
             photo={true}
           />
         ) : (
@@ -238,115 +297,110 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
                 onPress={handleEnd}
                 accessibilityRole="button"
                 accessibilityLabel="Return to setup">
-                <Text style={styles.retryBtnText}>Return to Setup</Text>
+                <Text style={styles.retryBtnText}>Back to Setup</Text>
               </TouchableOpacity>
             )}
           </View>
         )}
 
-        {/* Camera HUD Overlays */}
-        <SafeAreaView style={styles.hudOverlay}>
-          {/* Top Bar */}
+        {/* Top Floating Chrome Bar */}
+        <SafeAreaView style={styles.topChromeContainer}>
           <View style={styles.topBar}>
+            {/* Ambient Eye Status Cue */}
+            <View style={styles.eyeContainer}>
+              <EyeOrb state={controller.state} size={36} />
+            </View>
+
+            {/* Status Pill */}
             <View style={styles.statusPill}>
-              <EyeOrb state={controller.state} size={28} />
               <Text style={styles.statusPillText}>{getStatusText()}</Text>
             </View>
 
-            <View style={styles.topActions}>
+            {/* Mute and Settings Controls */}
+            <View style={styles.topRightControls}>
               <TouchableOpacity
-                style={styles.topBtn}
+                style={[
+                  styles.iconButton,
+                  controller.isMuted && styles.iconButtonActive,
+                ]}
+                onPress={() => {
+                  controller.toggleMute();
+                  companionSettings.setMuted(controller.isMuted);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  controller.isMuted ? 'Unmute voice' : 'Mute voice'
+                }>
+                <Text style={styles.iconButtonText}>
+                  {controller.isMuted ? '🔇' : '🔊'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.iconButton}
                 onPress={() => setShowSettings(true)}
                 accessibilityRole="button"
-                accessibilityLabel="Settings">
-                <Text style={styles.topBtnText}>⚙</Text>
+                accessibilityLabel="Open settings">
+                <Text style={styles.iconButtonText}>⚙️</Text>
               </TouchableOpacity>
             </View>
           </View>
+        </SafeAreaView>
 
-          {/* Center / Lower: Observation Card */}
-          <View style={styles.observationContainer}>
-            {controller.currentDescription.length > 0 && (
-              <View style={styles.observationCard}>
-                <Text style={styles.observationText}>
-                  {controller.currentDescription}
-                </Text>
-                {controller.state === 'SPEAKING' && (
-                  <View style={styles.speakingIndicator}>
-                    <Text style={styles.speakingDot}>●</Text>
-                    <Text style={styles.speakingLabel}>Speaking</Text>
-                  </View>
-                )}
-              </View>
-            )}
-          </View>
+        {/* Bottom Floating Chrome: Observation Overlay & Primary Controls */}
+        <SafeAreaView style={styles.bottomChromeContainer}>
+          {/* Latest Generated Observation Card */}
+          {controller.currentDescription ? (
+            <View style={styles.observationCard}>
+              <Text style={styles.observationText}>
+                {controller.currentDescription}
+              </Text>
+            </View>
+          ) : null}
 
-          {/* Bottom Persistent Control Row */}
-          <View style={styles.bottomControls}>
-            {/* Voice Mute Toggle */}
+          {/* Controls Bar */}
+          <View style={styles.bottomBar}>
+            {/* Transcript Modal Button */}
             <TouchableOpacity
-              style={[
-                styles.iconControlBtn,
-                controller.isMuted && styles.controlBtnMuted,
-              ]}
-              onPress={() => controller.toggleMute()}
+              style={styles.controlBtn}
+              onPress={() => setShowTranscript(true)}
               accessibilityRole="button"
-              accessibilityLabel={
-                controller.isMuted ? 'Unmute voice' : 'Mute voice'
-              }>
-              <Text style={styles.iconControlText}>
-                {controller.isMuted ? '🔇' : '🔊'}
+              accessibilityLabel="View session transcript">
+              <Text style={styles.controlBtnText}>
+                History ({controller.transcript.length})
               </Text>
             </TouchableOpacity>
 
-            {/* Prominent Pause / Resume Button */}
+            {/* Pause / Resume Button */}
             <TouchableOpacity
               style={[
-                styles.pauseResumeBtn,
-                controller.isPaused && styles.resumeBtnActive,
+                styles.primaryControlBtn,
+                controller.isPaused && styles.primaryControlBtnPaused,
               ]}
               onPress={handleTogglePause}
               accessibilityRole="button"
               accessibilityLabel={
-                controller.isPaused ? 'Resume observation' : 'Pause observation'
+                controller.isPaused ? 'Resume session' : 'Pause session'
               }>
-              <Text
-                style={[
-                  styles.pauseResumeText,
-                  controller.isPaused && styles.resumeTextActive,
-                ]}>
+              <Text style={styles.primaryControlBtnText}>
                 {controller.isPaused ? 'Resume' : 'Pause'}
               </Text>
             </TouchableOpacity>
 
-            {/* Transcript Sheet Button */}
+            {/* End Session Button */}
             <TouchableOpacity
-              style={styles.iconControlBtn}
-              onPress={() => setShowTranscript(true)}
-              accessibilityRole="button"
-              accessibilityLabel={`View transcript, ${controller.transcript.length} observations`}>
-              <Text style={styles.iconControlText}>💬</Text>
-              {controller.transcript.length > 0 && (
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>
-                    {controller.transcript.length}
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
-
-            {/* End Button */}
-            <TouchableOpacity
-              style={styles.endBtn}
+              style={[styles.controlBtn, styles.endBtn]}
               onPress={handleEnd}
               accessibilityRole="button"
-              accessibilityLabel="End session">
-              <Text style={styles.endBtnText}>End</Text>
+              accessibilityLabel="End session and return home">
+              <Text style={[styles.controlBtnText, styles.endBtnText]}>
+                End
+              </Text>
             </TouchableOpacity>
           </View>
         </SafeAreaView>
 
-        {/* Modal Sheets */}
+        {/* Temporary In-Memory Transcript Sheet */}
         <TranscriptSheet
           visible={showTranscript}
           transcript={controller.transcript}
@@ -354,12 +408,19 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
           onClear={() => controller.clearTranscript()}
         />
 
+        {/* Settings & Privacy Sheet */}
         <SettingsSheet
           visible={showSettings}
           isMuted={controller.isMuted}
           cooldownDurationMs={controller.cooldownDurationMs}
-          onToggleVoice={enabled => controller.setMuted(!enabled)}
-          onSelectCooldown={ms => controller.setCooldownDuration(ms)}
+          onToggleVoice={enabled => {
+            controller.setMuted(!enabled);
+            companionSettings.setMuted(!enabled);
+          }}
+          onSelectCooldown={ms => {
+            controller.setCooldownDuration(ms);
+            companionSettings.setCooldownDuration(ms);
+          }}
           onClose={() => setShowSettings(false)}
         />
       </View>
@@ -370,191 +431,156 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#000000',
+    backgroundColor: '#000',
   },
   cameraPlaceholder: {
-    backgroundColor: companionColors.primaryDark,
-    alignItems: 'center',
     justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: companionColors.forestDeep,
     padding: 24,
   },
   loadingText: {
-    color: companionColors.background,
+    marginTop: 16,
+    color: companionColors.surface,
     fontSize: 16,
     textAlign: 'center',
-    marginTop: 16,
-    lineHeight: 22,
   },
   retryBtn: {
     marginTop: 20,
+    paddingVertical: 10,
     paddingHorizontal: 20,
-    paddingVertical: 12,
-    backgroundColor: companionColors.accentTerracotta,
+    backgroundColor: companionColors.surface,
     borderRadius: 8,
   },
   retryBtnText: {
-    color: companionColors.white,
-    fontWeight: '700',
-    fontSize: 14,
+    color: companionColors.forestDeep,
+    fontWeight: '600',
   },
-  hudOverlay: {
-    flex: 1,
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
+  topChromeContainer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
   },
   topBar: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
   },
-  statusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: companionColors.cameraHudBg,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-  },
-  statusPillText: {
-    color: companionColors.white,
-    fontSize: 14,
-    fontWeight: '600',
-    marginLeft: 8,
-  },
-  topActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  topBtn: {
+  eyeContainer: {
     width: 44,
     height: 44,
-    borderRadius: 22,
-    backgroundColor: companionColors.cameraHudBg,
-    alignItems: 'center',
     justifyContent: 'center',
+    alignItems: 'center',
+  },
+  statusPill: {
+    backgroundColor: 'rgba(37, 55, 46, 0.85)',
+    paddingVertical: 6,
+    paddingHorizontal: 16,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderColor: 'rgba(220, 234, 181, 0.3)',
   },
-  topBtnText: {
+  statusPillText: {
+    color: companionColors.accentLime,
+    fontSize: 13,
+    fontWeight: '600',
+    letterSpacing: 0.2,
+  },
+  topRightControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  iconButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(37, 55, 46, 0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginLeft: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(220, 234, 181, 0.2)',
+  },
+  iconButtonActive: {
+    backgroundColor: companionColors.accentCoral,
+  },
+  iconButtonText: {
     fontSize: 18,
-    color: companionColors.white,
   },
-  observationContainer: {
-    paddingHorizontal: 8,
-    marginBottom: 16,
+  bottomChromeContainer: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
   },
   observationCard: {
-    backgroundColor: companionColors.cameraHudBg,
-    borderRadius: 16,
-    padding: 18,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    padding: 16,
+    borderRadius: 14,
+    backgroundColor: 'rgba(37, 55, 46, 0.92)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
+    borderColor: 'rgba(220, 234, 181, 0.25)',
     shadowColor: '#000',
-    shadowOpacity: 0.35,
     shadowOffset: {width: 0, height: 4},
-    shadowRadius: 12,
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
     elevation: 4,
   },
   observationText: {
-    fontSize: 18,
-    lineHeight: 26,
-    fontWeight: '600',
-    color: companionColors.white,
-    letterSpacing: -0.2,
-  },
-  speakingIndicator: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  speakingDot: {
-    color: companionColors.accentLime,
-    fontSize: 12,
-    marginRight: 6,
-  },
-  speakingLabel: {
-    color: companionColors.accentLime,
-    fontSize: 12,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  bottomControls: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: companionColors.cameraHudBg,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 24,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-  },
-  iconControlBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  controlBtnMuted: {
-    backgroundColor: 'rgba(238, 129, 92, 0.3)',
-  },
-  iconControlText: {
-    fontSize: 20,
-  },
-  badge: {
-    position: 'absolute',
-    top: -2,
-    right: -2,
-    backgroundColor: companionColors.primary,
-    borderRadius: 9,
-    width: 18,
-    height: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  badgeText: {
-    color: companionColors.white,
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  pauseResumeBtn: {
-    minWidth: 110,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: companionColors.accentLime,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 20,
-  },
-  resumeBtnActive: {
-    backgroundColor: companionColors.primary,
-  },
-  pauseResumeText: {
+    color: companionColors.surface,
     fontSize: 16,
-    fontWeight: '800',
-    color: companionColors.primaryDark,
+    lineHeight: 22,
+    fontWeight: '500',
   },
-  resumeTextActive: {
-    color: companionColors.white,
-  },
-  endBtn: {
-    minWidth: 48,
-    height: 48,
-    borderRadius: 24,
+  bottomBar: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 12,
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 12,
   },
-  endBtnText: {
+  controlBtn: {
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: 'rgba(37, 55, 46, 0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(220, 234, 181, 0.2)',
+  },
+  controlBtnText: {
+    color: companionColors.surface,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  primaryControlBtn: {
+    paddingVertical: 14,
+    paddingHorizontal: 28,
+    borderRadius: 14,
+    backgroundColor: companionColors.accentLime,
+    shadowColor: '#000',
+    shadowOffset: {width: 0, height: 2},
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  primaryControlBtnPaused: {
+    backgroundColor: companionColors.accentCoral,
+  },
+  primaryControlBtnText: {
+    color: companionColors.forestDeep,
     fontSize: 15,
     fontWeight: '700',
-    color: companionColors.accentTerracotta,
+    letterSpacing: 0.3,
+  },
+  endBtn: {
+    backgroundColor: 'rgba(52, 103, 71, 0.85)',
+    borderColor: 'rgba(238, 129, 92, 0.4)',
+  },
+  endBtnText: {
+    color: companionColors.surface,
   },
 });

@@ -329,3 +329,95 @@ describe('CompanionSessionController Acceptance Tests', () => {
     expect(deleteSpy).toHaveBeenCalled();
   });
 });
+
+describe('Independent delayed teardown checks', () => {
+  const deferred = () => {
+    let resolve!: (value?: any) => void;
+    const promise = new Promise<any>(r => {
+      resolve = r;
+    });
+    return {promise, resolve};
+  };
+
+  function setup() {
+    const vision = {
+      captureFrame: jest.fn().mockResolvedValue({
+        filePath: '/tmp/frame.jpg',
+        base64: 'image',
+        width: 512,
+        height: 384,
+      }),
+      generateDescription: jest
+        .fn()
+        .mockImplementation(() => new Promise<string>(() => {})),
+      abortGeneration: jest.fn().mockResolvedValue(undefined),
+    };
+    const speech = {
+      speak: jest.fn().mockResolvedValue(undefined),
+      stop: jest.fn().mockResolvedValue(undefined),
+      isSpeaking: jest.fn().mockReturnValue(false),
+    };
+    const c = new CompanionSessionController({
+      visionAdapter: vision,
+      speechAdapter: speech,
+      inferenceTimeoutMs: 5000,
+      defaultCooldownMs: 2000,
+    });
+    return {vision, speech, c};
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('does not start a new capture until previous speech teardown settles', async () => {
+    const {vision, speech, c} = setup();
+    const stopping = deferred();
+    speech.stop.mockImplementationOnce(() => stopping.promise);
+    c.startSession();
+    await flushPromises();
+    expect(vision.captureFrame).not.toHaveBeenCalled();
+    stopping.resolve();
+    await flushPromises();
+    expect(vision.captureFrame).toHaveBeenCalledTimes(1);
+  });
+
+  it('resumes after a pending pause abort settles instead of remaining READY forever', async () => {
+    const {vision, c} = setup();
+    await c.startSession();
+    await flushPromises();
+    const aborting = deferred();
+    vision.abortGeneration.mockImplementationOnce(() => aborting.promise);
+    const pausing = c.pause();
+    await flushPromises();
+    c.resume();
+    await flushPromises();
+    expect(vision.captureFrame).toHaveBeenCalledTimes(1);
+    aborting.resolve();
+    await pausing;
+    await flushPromises();
+    await jest.advanceTimersByTimeAsync(1000);
+    await flushPromises();
+    expect(vision.captureFrame).toHaveBeenCalledTimes(2);
+  });
+
+  it('a timed-out turn cannot change IDLE after End while its abort was pending', async () => {
+    const {vision, c} = setup();
+    await c.startSession();
+    await flushPromises();
+    const aborting = deferred();
+    vision.abortGeneration.mockImplementationOnce(() => aborting.promise);
+    await jest.advanceTimersByTimeAsync(5000);
+    await flushPromises();
+    await c.endSession();
+    expect(c.state).toBe('IDLE');
+    aborting.resolve();
+    await flushPromises();
+    expect(c.state).toBe('IDLE');
+  });
+});

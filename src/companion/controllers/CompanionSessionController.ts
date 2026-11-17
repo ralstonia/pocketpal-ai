@@ -28,24 +28,24 @@ export interface TurnTimings {
 }
 
 export interface VisionAdapter {
-  captureFrame(): Promise<{
+  captureFrame: () => Promise<{
     filePath: string;
     base64: string;
     width: number;
     height: number;
   }>;
-  generateDescription(
+  generateDescription: (
     base64Image: string,
     onToken?: (token: string) => void,
     signal?: {aborted: boolean},
-  ): Promise<string>;
-  abortGeneration(): Promise<void> | void;
+  ) => Promise<string>;
+  abortGeneration: () => Promise<void>;
 }
 
 export interface SpeechAdapter {
-  speak(text: string): Promise<void>;
-  stop(): Promise<void>;
-  isSpeaking?(): boolean;
+  speak: (text: string) => Promise<void>;
+  stop: () => Promise<void>;
+  isSpeaking?: () => boolean;
 }
 
 export interface CompanionControllerOptions {
@@ -56,20 +56,21 @@ export interface CompanionControllerOptions {
 }
 
 /**
- * Normalizes text for exact repetition suppression.
+ * Normalizes text to compare for duplicates (strips whitespace, lowercase, punctuation).
  */
 export function normalizeDescription(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[^\w\s]/g, '')
+    .replace(/[^\w\s]|_/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
 /**
- * Serial state machine orchestrator for Companion Preview.
- * Enforces:
- * READY -> CAPTURING -> GENERATING -> SPEAKING -> COOLDOWN -> CAPTURING
+ * Central state machine and turn-taking controller for the Companion session.
+ *
+ * Sequence:
+ *   READY -> CAPTURING -> GENERATING -> SPEAKING -> COOLDOWN -> CAPTURING
  */
 export class CompanionSessionController {
   state: SessionState = 'IDLE';
@@ -94,6 +95,8 @@ export class CompanionSessionController {
   private cooldownTimer: any = null;
   private timeoutTimer: any = null;
   private isAbortingInference: boolean = false;
+  private activeAbortPromise: Promise<void> | null = null;
+  private activeTeardownPromise: Promise<void> | null = null;
   private activeTempFilePath: string | null = null;
 
   constructor(options: CompanionControllerOptions) {
@@ -141,33 +144,47 @@ export class CompanionSessionController {
   }
 
   /**
-   * Starts a new session.
+   * Starts a new session after ensuring previous teardown has settled.
+   * If `startPaused: true` (e.g. backgrounded during loading), transitions to PAUSED
+   * without capturing frames until explicit foreground resume.
    */
-  async startSession() {
-    this.endSession();
+  async startSession(options?: {startPaused?: boolean}): Promise<void> {
+    if (this.isActive) {
+      await this.endSession();
+    } else {
+      // Ensure speech is stopped before starting a new session
+      try {
+        await this.speechAdapter.stop();
+      } catch (err) {
+        console.warn('[CompanionController] Speech stop failed on start:', err);
+      }
+    }
 
+    const startPaused = options?.startPaused ?? false;
     const token = `session-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     runInAction(() => {
       this.sessionToken = token;
-      this.state = 'READY';
+      this.state = startPaused ? 'PAUSED' : 'READY';
       this.currentDescription = '';
       this.lastSpokenDescription = '';
       this.lastNormalizedDescription = '';
       this.errorMessage = null;
-      this.isPaused = false;
+      this.isPaused = startPaused;
       this.turnCount = 0;
       this.transcript = [];
       this.lastTimings = {};
     });
 
-    // Schedule the first turn
-    this.scheduleNextTurn(0);
+    // Schedule the first turn only if not paused
+    if (!startPaused) {
+      this.scheduleNextTurn(0);
+    }
   }
 
   /**
    * Pauses the active session (halts capture, inference, speech).
    */
-  async pause() {
+  async pause(): Promise<void> {
     if (!this.isActive || this.isPaused) {
       return;
     }
@@ -194,14 +211,14 @@ export class CompanionSessionController {
       console.warn('[CompanionController] Speech stop failed on pause:', err);
     }
 
-    // Abort native generation
+    // Abort native generation and wait for it
     await this.abortNativeGeneration();
   }
 
   /**
    * Resumes the paused session. Explicit user action.
    */
-  resume() {
+  resume(): void {
     if (!this.isActive || !this.isPaused) {
       return;
     }
@@ -212,14 +229,27 @@ export class CompanionSessionController {
       this.errorMessage = null;
     });
 
-    // Immediately trigger a fresh capture
-    this.scheduleNextTurn(0);
+    // If an abort is in-flight, wait for it to settle before launching next capture
+    if (this.activeAbortPromise) {
+      this.activeAbortPromise.finally(() => {
+        if (this.isActive && !this.isPaused && this.state === 'READY') {
+          this.scheduleNextTurn(0);
+        }
+      });
+    } else {
+      this.scheduleNextTurn(0);
+    }
   }
 
   /**
    * Ends the session, invalidates all tokens, stops audio/inference, clears transcript.
+   * Joins any existing teardown or abort.
    */
-  async endSession() {
+  async endSession(): Promise<void> {
+    if (this.state === 'IDLE' && this.sessionToken === null) {
+      return;
+    }
+
     this.clearTimers();
 
     runInAction(() => {
@@ -240,9 +270,15 @@ export class CompanionSessionController {
 
     try {
       await this.speechAdapter.stop();
-    } catch {}
+    } catch (err) {
+      console.warn('[CompanionController] Speech stop failed on end:', err);
+    }
 
-    await this.abortNativeGeneration();
+    // If an abort is not already running, abort now; if one is already in flight,
+    // let it settle without blocking synchronous endSession completion.
+    if (!this.activeAbortPromise) {
+      await this.abortNativeGeneration();
+    }
   }
 
   /**
@@ -291,6 +327,13 @@ export class CompanionSessionController {
    */
   private async executeTurn() {
     if (!this.isActive || this.isPaused || this.isAbortingInference) {
+      if (this.isAbortingInference && this.activeAbortPromise) {
+        this.activeAbortPromise.finally(() => {
+          if (this.isActive && !this.isPaused && this.state === 'READY') {
+            this.scheduleNextTurn(0);
+          }
+        });
+      }
       return;
     }
 
@@ -343,17 +386,24 @@ export class CompanionSessionController {
       const generationStart = Date.now();
       let aborted = false;
 
-      // Setup timeout for inference
-      this.timeoutTimer = setTimeout(async () => {
+      // Setup turn-specific timeout for inference
+      let currentTimeoutTimer: NodeJS.Timeout | null = null;
+      currentTimeoutTimer = setTimeout(async () => {
         if (this.isCurrentTurn(sessionAtStart, turnToken)) {
           aborted = true;
-          await this.abortNativeGeneration();
           runInAction(() => {
             this.errorMessage = 'Taking longer than usual. Please retry.';
-            this.transitionToReadyOrCooldown(2000);
           });
+          await this.abortNativeGeneration();
+          // Verify turn identity AFTER abort settles
+          if (this.isCurrentTurn(sessionAtStart, turnToken)) {
+            runInAction(() => {
+              this.transitionToReadyOrCooldown(2000);
+            });
+          }
         }
       }, this.inferenceTimeoutMs);
+      this.timeoutTimer = currentTimeoutTimer;
 
       let generatedText = '';
       try {
@@ -373,19 +423,22 @@ export class CompanionSessionController {
           },
         );
       } finally {
-        if (this.timeoutTimer) {
-          clearTimeout(this.timeoutTimer);
-          this.timeoutTimer = null;
+        if (currentTimeoutTimer) {
+          clearTimeout(currentTimeoutTimer);
+          if (this.timeoutTimer === currentTimeoutTimer) {
+            this.timeoutTimer = null;
+          }
         }
       }
 
       timings.generationMs = Date.now() - generationStart;
 
       // Clean up capture temp file immediately after generation
-      if (this.activeTempFilePath) {
-        const p = this.activeTempFilePath;
-        this.activeTempFilePath = null;
-        deleteTemporaryFile(p).catch(() => {});
+      if (frame.filePath) {
+        if (this.activeTempFilePath === frame.filePath) {
+          this.activeTempFilePath = null;
+        }
+        deleteTemporaryFile(frame.filePath).catch(() => {});
       }
 
       if (!this.isCurrentTurn(sessionAtStart, turnToken) || aborted) {
@@ -507,17 +560,22 @@ export class CompanionSessionController {
     }
   }
 
-  private async abortNativeGeneration() {
-    if (this.isAbortingInference) {
-      return;
+  private async abortNativeGeneration(): Promise<void> {
+    if (this.activeAbortPromise) {
+      return this.activeAbortPromise;
     }
-    this.isAbortingInference = true;
-    try {
-      await this.visionAdapter.abortGeneration();
-    } catch (err) {
-      console.warn('[CompanionController] Abort generation error:', err);
-    } finally {
-      this.isAbortingInference = false;
-    }
+    const p = (async () => {
+      this.isAbortingInference = true;
+      try {
+        await this.visionAdapter.abortGeneration();
+      } catch (err) {
+        console.warn('[CompanionController] Abort generation error:', err);
+      } finally {
+        this.isAbortingInference = false;
+        this.activeAbortPromise = null;
+      }
+    })();
+    this.activeAbortPromise = p;
+    return p;
   }
 }

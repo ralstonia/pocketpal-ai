@@ -15,6 +15,7 @@ const ImageUtils = NativeModules.ImageUtils;
 /**
  * Resizes an image file so its maximum long edge is bounded by `maxLongEdge` (default 512px),
  * strips metadata, encodes to JPEG Base64, and immediately deletes the original file.
+ * Requires the native ImageUtils module; fails cleanly if absent.
  */
 export async function resizeAndEncodeImage(
   filePath: string,
@@ -25,66 +26,41 @@ export async function resizeAndEncodeImage(
     ? filePath.replace('file://', '')
     : filePath;
 
-  if (ImageUtils?.resizeAndEncode) {
-    try {
-      const result: ResizeResult = await ImageUtils.resizeAndEncode(
-        cleanPath,
-        maxLongEdge,
-        quality,
-      );
-      return result;
-    } catch (error) {
-      // Clean up source file on error
-      await deleteTemporaryFile(cleanPath);
-      throw error;
-    }
+  if (!ImageUtils?.resizeAndEncode) {
+    await deleteTemporaryFile(cleanPath);
+    throw new Error(
+      'ImageUtils native module is not available. Native image downsampling and EXIF stripping is required.',
+    );
   }
 
-  // Fallback (for testing / simulated environment where native module is absent)
   try {
-    let base64 = '';
-    const exists = await RNFS.exists(cleanPath);
-    if (exists) {
-      base64 = await RNFS.readFile(cleanPath, 'base64');
-      await RNFS.unlink(cleanPath).catch(() => {});
-    }
-    return {
-      base64: base64.startsWith('data:')
-        ? base64
-        : `data:image/jpeg;base64,${base64}`,
-      width: maxLongEdge,
-      height: maxLongEdge,
-      originalWidth: maxLongEdge,
-      originalHeight: maxLongEdge,
-    };
-  } catch (err) {
+    const result: ResizeResult = await ImageUtils.resizeAndEncode(
+      cleanPath,
+      maxLongEdge,
+      quality,
+    );
+    return result;
+  } catch (error) {
+    // Clean up source file on error
     await deleteTemporaryFile(cleanPath);
-    throw err;
+    throw error;
   }
 }
 
 /**
- * Safely removes a temporary file from disk.
+ * Safely unlinks a temporary file without throwing if it does not exist.
  */
 export async function deleteTemporaryFile(filePath: string): Promise<boolean> {
-  const cleanPath = filePath.startsWith('file://')
-    ? filePath.replace('file://', '')
-    : filePath;
-
-  if (ImageUtils?.deleteFile) {
-    try {
-      return await ImageUtils.deleteFile(cleanPath);
-    } catch {
-      // Fall through to RNFS
-    }
-  }
-
   try {
+    const cleanPath = filePath.startsWith('file://')
+      ? filePath.replace('file://', '')
+      : filePath;
     const exists = await RNFS.exists(cleanPath);
     if (exists) {
       await RNFS.unlink(cleanPath);
+      return true;
     }
-    return true;
+    return false;
   } catch {
     return false;
   }

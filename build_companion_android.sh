@@ -22,6 +22,7 @@ export CMAKE_BUILD_PARALLEL_LEVEL=2
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/37.0.0:$ANDROID_HOME/cmake/3.22.1/bin:/Users/ramn/.nvm/versions/node/v22.22.1/bin:$PATH"
 export ORG_GRADLE_PROJECT_rnllamaBuildFromSource=true
 unset APP_RELEASE_STORE_PASSWORD APP_RELEASE_KEY_PASSWORD
+unset E2E_BUILD E2E_SKIP_ONBOARDING PLUS_STORE_GATE
 
 cd /Users/ramn/opencoder/builds/companion-preview
 export ORG_GRADLE_PROJECT_rnllamaVariants
