@@ -69,7 +69,7 @@ Ran all test suites matching /src\/companion\/__tests__/i.
 - **Deliverable APK:** `review/Companion-Preview-arm64.apk`
 - **Build Output APK:** `android/app/build/outputs/apk/prod/release/app-prod-release.apk`
 - **Checksum File:** `review/Companion-Preview-arm64.apk.sha256`
-- **File Size:** 187,249,566 bytes (~179 MB)
+- **File Size:** 187,249,726 bytes (~179 MB)
 - **SHA-256 Digest:** `c1d6e3d1f23467ecaca0786644cf3dedecbcd487276af85f3a04e5850ccf287d`
 - **Application ID:** `dev.ramn.companion.preview`
 - **Application Label:** `Companion Preview`
