@@ -6,8 +6,8 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
 } from 'react-native';
+import {SafeAreaView} from 'react-native-safe-area-context';
 import {companionColors} from '../theme/colors';
 import {TranscriptItem} from '../controllers/CompanionSessionController';
 
@@ -40,7 +40,9 @@ export const TranscriptSheet: React.FC<TranscriptSheetProps> = ({
       transparent={true}
       onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
-        <SafeAreaView style={styles.sheetContainer}>
+        <SafeAreaView
+          edges={['bottom', 'left', 'right']}
+          style={styles.sheetContainer}>
           {/* Header */}
           <View style={styles.header}>
             <View>

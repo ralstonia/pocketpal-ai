@@ -6,9 +6,9 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
   Switch,
 } from 'react-native';
+import {SafeAreaView} from 'react-native-safe-area-context';
 import {companionColors} from '../theme/colors';
 
 interface SettingsSheetProps {
@@ -42,7 +42,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       transparent={true}
       onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
-        <SafeAreaView style={styles.sheetContainer}>
+        <SafeAreaView
+          edges={['bottom', 'left', 'right']}
+          style={styles.sheetContainer}>
           {/* Header */}
           <View style={styles.header}>
             <Text style={styles.title}>Companion Settings</Text>

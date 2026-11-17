@@ -70,7 +70,7 @@ Ran all test suites matching /src\/companion\/__tests__/i.
 - **Build Output APK:** `android/app/build/outputs/apk/prod/release/app-prod-release.apk`
 - **Checksum File:** `review/Companion-Preview-arm64.apk.sha256`
 - **File Size:** 187,249,566 bytes (~179 MB)
-- **SHA-256 Digest:** `50df0de1c32a47a0aa3159e31eb07455cc17ba4ceb670e9c8f57a4b3889b6c4c`
+- **SHA-256 Digest:** `c1d6e3d1f23467ecaca0786644cf3dedecbcd487276af85f3a04e5850ccf287d`
 - **Application ID:** `dev.ramn.companion.preview`
 - **Application Label:** `Companion Preview`
 - **Version Code:** `160`
@@ -148,8 +148,8 @@ PASS: every declared library, asset and backend symbol is present.
 | **Functional Prototype** | **IMPLEMENTED & LOCALLY TESTED** | Standalone architecture, serial turn-taking state machine, native 512px downsampler, stable VisionCamera UI, EyeOrb status indicator, settings, transcript sheet, offline voice selection. |
 | **Acceptance & Regression Tests** | **PASS (28/28)** | All 7 original acceptance criteria + 21 review regressions verified deterministically with Jest across 3 test suites. |
 | **Code Quality & Typing** | **PASS** | Clean `tsc` (0 errors across whole project) and clean `eslint` (0 errors, 0 warnings). |
-| **Standalone APK Assembly** | **VERIFIED** | Standalone ARM64 release APK (`dev.ramn.companion.preview`) assembled and verified. SHA-256: `50df0de1c32a47a0aa3159e31eb07455cc17ba4ceb670e9c8f57a4b3889b6c4c`. v2 debug signed; all 12 native libraries, 5 assets, and Hexagon DSP/OpenCL symbols present. |
-| **Physical Device Verification** | **PENDING DEVICE** | No physical Android device (Samsung Note 20 Ultra) is currently connected via USB (`adb devices -l` reports no connected devices). Once connected, adb installation, camera sensor performance, and on-device latency benchmarks can be observed. |
+| **Standalone APK Assembly** | **VERIFIED** | Standalone ARM64 release APK (`dev.ramn.companion.preview`) assembled and verified. SHA-256: `c1d6e3d1f23467ecaca0786644cf3dedecbcd487276af85f3a04e5850ccf287d`. v2 debug signed; all 12 native libraries, 5 assets, and Hexagon DSP/OpenCL symbols present. |
+| **Physical Device Verification** | **PASS — NOTE20 ULTRA** | SM-N986B: camera descriptions, user-confirmed audible Phonon speech, Pause/Resume/End, no foreground auto-resume and a fresh session with Airplane mode on, Wi-Fi off and no default network. Connectivity restored. |
 | **Privacy, Network & Airplane-Mode Qualification** | **REVIEWABLE PROTOTYPE WITH STRICT OFFLINE GATES** | Companion code exclusively executes local models (SmolVLM-500M and Phonon/offline system voice), strictly filters out `requiresNetwork` voices, and keeps transcript in ephemeral memory. Formal network packet analysis and physical airplane-mode operation remain pending physical device connection. |
 | **Inherited Native Content Logging** | **KNOWN UPSTREAM LIMITATION** | The underlying `llama.rn` C++ engine outputs prompt tokens to Android logcat in Release builds. Engine changes are explicitly outside handoff scope; this remains an identified upstream distribution limitation. |
 
@@ -159,9 +159,20 @@ PASS: every declared library, asset and backend symbol is present.
 When an Android device (Samsung Galaxy Note 20 Ultra) is connected via USB:
 1. Verify device connection with `adb devices -l`.
 2. Install APK: `adb install -r review/Companion-Preview-arm64.apk`.
-3. Launch: `adb shell am start -n dev.ramn.companion.preview/com.pocketpalai.MainActivity`.
+3. Launch: `adb shell am start -n dev.ramn.companion.preview/com.pocketpal.MainActivity`.
 4. Perform fresh-install verification:
    - Voice provisioning on clean storage.
    - Camera-to-speech turn-taking with physical objects.
    - Backgrounding during turn capture and playback.
    - Turn-taking under physical Airplane Mode.
+
+
+## Codex physical-device verification and safe-area correction — 17 November 2026
+
+The first installed APK generated descriptions and audible speech, but controls overlapped Samsung three-button system navigation. Four Companion views now use the existing react-native-safe-area-context SafeAreaView with appropriate top/bottom edges. The native camera preview remains full-screen; interaction controls respect system insets. No model, engine or lifecycle logic changed.
+
+Cached prodRelease assembly succeeded in3m45s. Existing28 tests, TypeScript and focused lint pass. APK signature, declared payload and16KB alignment pass. Installed APK hash was read from the device and matches the current artifact. The prior APK is retained locally as Companion-Preview-before-safe-area-arm64.apk.
+
+On Note20 Ultra SM-N986B: downloaded model assets and Zoey (Phonon31M Offline) survived install-r; camera described the authorized test objects; user confirmed audible output. Pause released the camera (Android active client list empty), Resume reactivated it, and End returned to ready setup. Backgrounding followed by foregrounding stayed Paused. A fresh session with Airplane mode on, Wi-Fi disabled and Active default network:none generated a new eyeglasses description, and the user explicitly confirmed hearing it offline. The original radio settings were restored and an active default network was confirmed afterward. Both original PocketPal packages remain installed; final app screen is ready setup with no camera client.
+
+This demonstrates bounded local functionality, not a privacy audit, general cancellation proof or store qualification. Inherited content logging and privacy wording still need later work. Local device evidence and screenshots are in /Users/ramn/Documents/Codex/2026-11-16/you/outputs/Companion Preview device test.md and companion-device-verification.json; screenshots remain outside Git.

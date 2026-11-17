@@ -4,10 +4,10 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  SafeAreaView,
   ScrollView,
   Alert,
 } from 'react-native';
+import {SafeAreaView} from 'react-native-safe-area-context';
 import {observer} from 'mobx-react';
 import {Camera} from 'react-native-vision-camera';
 import {companionColors} from '../theme/colors';

@@ -4,11 +4,11 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  SafeAreaView,
   AppState,
   AppStateStatus,
   ActivityIndicator,
 } from 'react-native';
+import {SafeAreaView} from 'react-native-safe-area-context';
 import {observer} from 'mobx-react';
 import {
   Camera,
@@ -241,7 +241,9 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
         )}
 
         {/* Top Floating Chrome Bar */}
-        <SafeAreaView style={styles.topChromeContainer}>
+        <SafeAreaView
+          edges={['top', 'left', 'right']}
+          style={styles.topChromeContainer}>
           <View style={styles.topBar}>
             {/* Ambient Eye Status Cue */}
             <View style={styles.eyeContainer}>
@@ -285,7 +287,9 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
         </SafeAreaView>
 
         {/* Bottom Floating Chrome: Observation Overlay & Primary Controls */}
-        <SafeAreaView style={styles.bottomChromeContainer}>
+        <SafeAreaView
+          edges={['bottom', 'left', 'right']}
+          style={styles.bottomChromeContainer}>
           {/* Latest Generated Observation Card */}
           {controller.currentDescription ? (
             <View style={styles.observationCard}>
