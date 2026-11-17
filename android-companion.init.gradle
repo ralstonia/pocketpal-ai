@@ -1,0 +1,31 @@
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin('com.android.application') {
+        project.extensions.getByName('androidComponents').finalizeDsl { android ->
+            android.defaultConfig.applicationId = 'dev.ramn.companion.preview'
+            android.defaultConfig.versionName = android.defaultConfig.versionName + '-preview'
+            android.defaultConfig.ndk.abiFilters.clear()
+            android.defaultConfig.ndk.abiFilters.add('arm64-v8a')
+            android.sourceSets.getByName('prod').res.srcDir('/Users/ramn/opencoder/builds/companion-preview/android-res-overlay')
+        }
+        def react = project.extensions.getByName('react')
+        react.nodeExecutableAndArgs.set(['node', '--max-old-space-size=4096'])
+        react.extraPackagerArgs.set(['--max-workers', '1'])
+    }
+}
+
+gradle.beforeProject { project ->
+    ['com.android.application', 'com.android.library'].each { pluginId ->
+        project.pluginManager.withPlugin(pluginId) {
+            project.extensions.getByName('androidComponents').finalizeDsl { android ->
+                android.defaultConfig.externalNativeBuild.cmake.arguments.addAll([
+                    '-DCMAKE_JOB_POOLS=pp_compile=2;pp_link=1',
+                    '-DCMAKE_JOB_POOL_COMPILE=pp_compile',
+                    '-DCMAKE_JOB_POOL_LINK=pp_link'
+                ])
+                if (pluginId == 'com.android.application') {
+                    android.buildTypes.getByName('release').signingConfig = android.signingConfigs.getByName('debug')
+                }
+            }
+        }
+    }
+}

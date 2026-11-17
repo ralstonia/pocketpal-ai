@@ -31,6 +31,7 @@ class MainApplication : Application(), ReactApplication {
               add(DownloadPackage())
               add(NavigationBarPackage())
               add(SpeechPlaybackPackage())
+              add(ImageUtilsPackage())
             }
 
         override fun getJSMainModuleName(): String = "index"
