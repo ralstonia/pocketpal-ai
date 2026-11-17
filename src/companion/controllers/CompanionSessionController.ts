@@ -94,8 +94,8 @@ export class CompanionSessionController {
   private currentTurnToken: string | null = null;
   private cooldownTimer: any = null;
   private timeoutTimer: any = null;
-  private isAbortingInference: boolean = false;
-  private activeAbortPromise: Promise<void> | null = null;
+  private lifecycleEpoch: number = 0;
+  private pendingStartPaused: boolean = false;
   private activeTeardownPromise: Promise<void> | null = null;
   private activeTempFilePath: string | null = null;
 
@@ -109,6 +109,14 @@ export class CompanionSessionController {
       this.inferenceTimeoutMs = options.inferenceTimeoutMs;
     }
     makeAutoObservable(this, {}, {autoBind: true});
+  }
+
+  get isAbortingInference(): boolean {
+    return this.activeTeardownPromise !== null;
+  }
+
+  get activeAbortPromise(): Promise<void> | null {
+    return this.activeTeardownPromise;
   }
 
   get isActive(): boolean {
@@ -149,18 +157,30 @@ export class CompanionSessionController {
    * without capturing frames until explicit foreground resume.
    */
   async startSession(options?: {startPaused?: boolean}): Promise<void> {
-    if (this.isActive) {
-      await this.endSession();
-    } else {
-      // Ensure speech is stopped before starting a new session
-      try {
-        await this.speechAdapter.stop();
-      } catch (err) {
-        console.warn('[CompanionController] Speech stop failed on start:', err);
-      }
+    const epoch = ++this.lifecycleEpoch;
+    this.pendingStartPaused = options?.startPaused ?? false;
+
+    this.clearTimers();
+    this.currentTurnToken = null;
+
+    if (this.activeTempFilePath) {
+      const p = this.activeTempFilePath;
+      this.activeTempFilePath = null;
+      deleteTemporaryFile(p).catch(() => {});
     }
 
-    const startPaused = options?.startPaused ?? false;
+    if (this.activeTeardownPromise) {
+      await this.activeTeardownPromise;
+    } else {
+      await this.executeTeardown({abortNative: this.isActive});
+    }
+
+    // Recheck epoch: if another lifecycle operation arrived (e.g. endSession or pause), bail out
+    if (this.lifecycleEpoch !== epoch) {
+      return;
+    }
+
+    const startPaused = this.pendingStartPaused;
     const token = `session-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     runInAction(() => {
       this.sessionToken = token;
@@ -185,6 +205,9 @@ export class CompanionSessionController {
    * Pauses the active session (halts capture, inference, speech).
    */
   async pause(): Promise<void> {
+    ++this.lifecycleEpoch;
+    this.pendingStartPaused = true;
+
     if (!this.isActive || this.isPaused) {
       return;
     }
@@ -204,21 +227,16 @@ export class CompanionSessionController {
       deleteTemporaryFile(p).catch(() => {});
     }
 
-    // Stop speech immediately
-    try {
-      await this.speechAdapter.stop();
-    } catch (err) {
-      console.warn('[CompanionController] Speech stop failed on pause:', err);
-    }
-
-    // Abort native generation and wait for it
-    await this.abortNativeGeneration();
+    await this.executeTeardown({abortNative: true});
   }
 
   /**
    * Resumes the paused session. Explicit user action.
    */
   resume(): void {
+    const epoch = ++this.lifecycleEpoch;
+    this.pendingStartPaused = false;
+
     if (!this.isActive || !this.isPaused) {
       return;
     }
@@ -229,10 +247,15 @@ export class CompanionSessionController {
       this.errorMessage = null;
     });
 
-    // If an abort is in-flight, wait for it to settle before launching next capture
-    if (this.activeAbortPromise) {
-      this.activeAbortPromise.finally(() => {
-        if (this.isActive && !this.isPaused && this.state === 'READY') {
+    // If teardown (speech stop or native abort) is in flight, wait for it to settle before launching next capture
+    if (this.activeTeardownPromise) {
+      this.activeTeardownPromise.finally(() => {
+        if (
+          this.lifecycleEpoch === epoch &&
+          this.isActive &&
+          !this.isPaused &&
+          this.state === 'READY'
+        ) {
           this.scheduleNextTurn(0);
         }
       });
@@ -246,9 +269,8 @@ export class CompanionSessionController {
    * Joins any existing teardown or abort.
    */
   async endSession(): Promise<void> {
-    if (this.state === 'IDLE' && this.sessionToken === null) {
-      return;
-    }
+    ++this.lifecycleEpoch;
+    this.pendingStartPaused = false;
 
     this.clearTimers();
 
@@ -268,16 +290,8 @@ export class CompanionSessionController {
       deleteTemporaryFile(p).catch(() => {});
     }
 
-    try {
-      await this.speechAdapter.stop();
-    } catch (err) {
-      console.warn('[CompanionController] Speech stop failed on end:', err);
-    }
-
-    // If an abort is not already running, abort now; if one is already in flight,
-    // let it settle without blocking synchronous endSession completion.
-    if (!this.activeAbortPromise) {
-      await this.abortNativeGeneration();
+    if (!this.activeTeardownPromise) {
+      await this.executeTeardown({abortNative: true});
     }
   }
 
@@ -287,6 +301,7 @@ export class CompanionSessionController {
    */
   async handleAppStateChange(nextAppState: string) {
     if (nextAppState !== 'active') {
+      this.pendingStartPaused = true;
       if (this.isActive && !this.isPaused) {
         await this.pause();
       }
@@ -560,22 +575,46 @@ export class CompanionSessionController {
     }
   }
 
-  private async abortNativeGeneration(): Promise<void> {
-    if (this.activeAbortPromise) {
-      return this.activeAbortPromise;
+  private executeTeardown(options?: {abortNative?: boolean}): Promise<void> {
+    if (this.activeTeardownPromise) {
+      return this.activeTeardownPromise;
     }
-    const p = (async () => {
-      this.isAbortingInference = true;
+
+    const abortNative = options?.abortNative ?? true;
+    let teardown: Promise<void> | null = null;
+    teardown = (async () => {
       try {
-        await this.visionAdapter.abortGeneration();
-      } catch (err) {
-        console.warn('[CompanionController] Abort generation error:', err);
+        const promises: Promise<any>[] = [
+          this.speechAdapter.stop().catch(err => {
+            console.warn(
+              '[CompanionController] Speech stop failed in teardown:',
+              err,
+            );
+          }),
+        ];
+        if (abortNative) {
+          promises.push(
+            this.visionAdapter.abortGeneration().catch(err => {
+              console.warn(
+                '[CompanionController] Abort generation failed in teardown:',
+                err,
+              );
+            }),
+          );
+        }
+        await Promise.all(promises);
       } finally {
-        this.isAbortingInference = false;
-        this.activeAbortPromise = null;
+        if (this.activeTeardownPromise === teardown) {
+          this.activeTeardownPromise = null;
+        }
       }
     })();
-    this.activeAbortPromise = p;
-    return p;
+
+    this.activeTeardownPromise = teardown;
+    return teardown;
+  }
+
+  private abortNativeGeneration(): Promise<void> {
+    return this.executeTeardown({abortNative: true});
   }
 }

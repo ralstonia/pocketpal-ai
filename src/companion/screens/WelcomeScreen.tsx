@@ -19,6 +19,10 @@ import {getEngine} from '../../services/tts';
 import {downloadManager} from '../../services/downloads';
 import {LOOKIE_DEFAULT_MODEL} from '../../store/builtinPalModels';
 import {companionSettings} from '../store/companionSettings';
+import {
+  isEligibleCompanionVoice,
+  selectEligibleSystemVoice,
+} from '../utils/voiceSelection';
 
 interface WelcomeScreenProps {
   onStartSession: () => void;
@@ -38,9 +42,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
     const isProjectorDownloaded = projModel?.isDownloaded ?? false;
     const isVisionReady = isModelDownloaded && isProjectorDownloaded;
 
-    // Speech readiness: true if a real voice is selected or text-only mode explicitly opted
-    const isVoiceReady =
-      ttsStore.currentVoice !== null || companionSettings.textOnlyFallback;
+    // Speech readiness: true if a verified offline voice is selected or text-only mode explicitly opted
+    const isVoiceEligible = isEligibleCompanionVoice(ttsStore.currentVoice);
+    const isVoiceReady = isVoiceEligible || companionSettings.textOnlyFallback;
     const isReady = isVisionReady && isVoiceReady;
 
     const isDownloadingModel =
@@ -53,30 +57,45 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
     const rawProgress = storeModel?.progress ?? 0;
     const progressPercent = Math.min(100, Math.max(0, Math.round(rawProgress)));
 
-    // Initialize speech store and auto-select / provision a voice on clean install
+    // Initialize speech store and auto-select / provision a verified offline voice on clean install
     useEffect(() => {
       let isMounted = true;
       const initSpeech = async () => {
         try {
           await ttsStore.init();
-          if (!ttsStore.currentVoice) {
-            // Check if Phonon is installed
-            const phononEngine = getEngine('phonon');
-            const phononInstalled = await phononEngine.isInstalled();
-            if (phononInstalled) {
-              const voices = await phononEngine.getVoices();
-              if (voices.length > 0 && isMounted) {
-                ttsStore.setCurrentVoice(voices[0]);
-                return;
-              }
-            }
+          // If current voice is already an eligible offline voice, keep it
+          if (isEligibleCompanionVoice(ttsStore.currentVoice)) {
+            return;
+          }
 
-            // Check system voice fallback
-            const sysEngine = getEngine('system');
-            const sysVoices = await sysEngine.getVoices();
-            if (sysVoices.length > 0 && isMounted) {
-              ttsStore.setCurrentVoice(sysVoices[0]);
+          // 1. Check if Phonon is installed
+          const phononEngine = getEngine('phonon');
+          const phononInstalled = await phononEngine.isInstalled();
+          if (phononInstalled) {
+            const voices = await phononEngine.getVoices();
+            const eligiblePhonon = voices.find(isEligibleCompanionVoice);
+            if (eligiblePhonon && isMounted) {
+              ttsStore.setCurrentVoice(eligiblePhonon);
+              return;
             }
+          }
+
+          // 2. Check offline system voice fallback (strictly rejects requiresNetwork)
+          const sysEngine = getEngine('system');
+          const sysVoices = await sysEngine.getVoices();
+          const eligibleSys = selectEligibleSystemVoice(sysVoices);
+          if (eligibleSys && isMounted) {
+            ttsStore.setCurrentVoice(eligibleSys);
+            return;
+          }
+
+          // 3. Clear any ineligible/network voice
+          if (
+            isMounted &&
+            ttsStore.currentVoice &&
+            !isEligibleCompanionVoice(ttsStore.currentVoice)
+          ) {
+            ttsStore.setCurrentVoice(null as any);
           }
         } catch (err) {
           console.warn('[WelcomeScreen] Failed to init speech store:', err);
@@ -100,8 +119,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
 
       if (!isVoiceReady) {
         Alert.alert(
-          'Voice Required',
-          'Please download the Phonon voice or select an offline system voice before starting.',
+          'Offline Voice Required',
+          'Please download Phonon 31M or select an offline system voice before starting. Alternatively, enable text-only mode in Settings.',
         );
         return;
       }
@@ -136,24 +155,31 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
           {enableVision: true},
         );
 
-        // 2. Provision speech if no voice is available yet
-        if (!ttsStore.currentVoice) {
+        // 2. Provision speech if no eligible offline voice is available yet
+        if (!isEligibleCompanionVoice(ttsStore.currentVoice)) {
           try {
             await ttsStore.downloadPhonon();
             const phononEngine = getEngine('phonon');
             const voices = await phononEngine.getVoices();
-            if (voices.length > 0) {
-              ttsStore.setCurrentVoice(voices[0]);
+            const eligiblePhonon = voices.find(isEligibleCompanionVoice);
+            if (eligiblePhonon) {
+              ttsStore.setCurrentVoice(eligiblePhonon);
             }
           } catch (voiceErr: any) {
             console.warn(
-              '[WelcomeScreen] Phonon download failed, falling back to system voice:',
+              '[WelcomeScreen] Phonon download failed, trying offline system voice fallback:',
               voiceErr,
             );
             const sysEngine = getEngine('system');
             const sysVoices = await sysEngine.getVoices();
-            if (sysVoices.length > 0) {
-              ttsStore.setCurrentVoice(sysVoices[0]);
+            const eligibleSys = selectEligibleSystemVoice(sysVoices);
+            if (eligibleSys) {
+              ttsStore.setCurrentVoice(eligibleSys);
+            } else {
+              Alert.alert(
+                'Offline Voice Required',
+                'Phonon download failed and no offline English system voice is installed. You can retry the download or enable Text-only Mode in Settings.',
+              );
             }
           }
         }
@@ -224,10 +250,18 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
                   <Text style={styles.readyBadgeText}>
                     ✓ Vision model and voice ready on device
                   </Text>
-                  {ttsStore.currentVoice && (
+                  {isVoiceEligible && ttsStore.currentVoice && (
                     <Text style={styles.voiceInfoText}>
                       Voice: {ttsStore.currentVoice.name} (
-                      {ttsStore.currentVoice.engine})
+                      {ttsStore.currentVoice.engine === 'phonon'
+                        ? 'Phonon 31M Offline'
+                        : 'System Offline'}
+                      )
+                    </Text>
+                  )}
+                  {companionSettings.textOnlyFallback && !isVoiceEligible && (
+                    <Text style={styles.voiceInfoText}>
+                      Mode: Text-only (Visual Observations)
                     </Text>
                   )}
                 </View>

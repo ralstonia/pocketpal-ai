@@ -25,9 +25,12 @@ import {
   VisionAdapter,
   SpeechAdapter,
 } from '../controllers/CompanionSessionController';
-import {resizeAndEncodeImage} from '../utils/imageResize';
+import {
+  createProductionVisionAdapter,
+  createProductionSpeechAdapter,
+  determineInitialSessionState,
+} from '../adapters/LiveSessionAdapters';
 import {modelStore} from '../../store/ModelStore';
-import {ttsStore} from '../../store/TTSStore';
 import {LOOKIE_DEFAULT_MODEL} from '../../store/builtinPalModels';
 import {chatSessionRepository} from '../../repositories/ChatSessionRepository';
 import {defaultCompletionParams} from '../../utils/completionSettingsVersions';
@@ -52,93 +55,26 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
       (AppState.currentState || 'active') as AppStateStatus,
     );
     const cameraRef = useRef<Camera>(null);
+    const isCameraReadyRef = useRef<boolean>(false);
     const activeGenPromiseRef = useRef<Promise<string> | null>(null);
 
     const devices = useCameraDevices();
     const device: CameraDevice | undefined =
       getCameraDevice(devices, 'back') ?? devices[0];
 
-    // Build the Vision and Speech adapters
+    // Build the Vision and Speech adapters with stable reference identity
     const visionAdapter: VisionAdapter = useMemo(
-      () => ({
-        captureFrame: async () => {
-          if (!cameraRef.current || !isCameraReady) {
-            throw new Error('Camera hardware not available or not ready');
-          }
-          // Take camera photo without shutter sound
-          const photo = await cameraRef.current.takePhoto({
-            flash: 'off',
-            enableShutterSound: false,
-          });
-
-          // Resize to max long edge 512px and delete original high-res capture
-          const result = await resizeAndEncodeImage(photo.path, 512, 85);
-          return {
-            filePath: photo.path,
-            base64: result.base64,
-            width: result.width,
-            height: result.height,
-          };
-        },
-        generateDescription: async (base64Image, onToken, signal) => {
-          const genPromise = (async () => {
-            let fullText = '';
-            await modelStore.startImageCompletion({
-              prompt:
-                'Describe what you see in the photo in one or two short, observant sentences.',
-              image_path: base64Image,
-              systemMessage:
-                'You are an observant, calm companion. Describe what you see in the camera frame concisely in one or two plain sentences. Ground your output only in visible content, acknowledge uncertainty, and do not guess unclear text.',
-              onToken: token => {
-                if (signal?.aborted) return;
-                fullText += token;
-                onToken?.(token);
-              },
-              onComplete: text => {
-                if (signal?.aborted) return;
-                if (text) fullText = text;
-              },
-              onError: err => {
-                throw err;
-              },
-            });
-            return fullText;
-          })();
-
-          activeGenPromiseRef.current = genPromise;
-          try {
-            return await genPromise;
-          } finally {
-            if (activeGenPromiseRef.current === genPromise) {
-              activeGenPromiseRef.current = null;
-            }
-          }
-        },
-        abortGeneration: async () => {
-          modelStore.abortActiveGeneration();
-          if (activeGenPromiseRef.current) {
-            try {
-              await activeGenPromiseRef.current;
-            } catch {
-              // Settle on abort without throwing
-            }
-          }
-        },
-      }),
-      [isCameraReady],
+      () =>
+        createProductionVisionAdapter({
+          cameraRef,
+          isCameraReadyRef,
+          activeGenPromiseRef,
+        }),
+      [],
     );
 
     const speechAdapter: SpeechAdapter = useMemo(
-      () => ({
-        speak: async (text: string) => {
-          const messageId = `companion-${Date.now()}`;
-          await ttsStore.play(messageId, text);
-        },
-        stop: async () => {
-          await ttsStore.stop('user_pause');
-        },
-        isSpeaking: () => ttsStore.playbackState.mode !== 'idle',
-      }),
+      () => createProductionSpeechAdapter(),
       [],
     );
 
@@ -194,12 +130,10 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
           setIsModelReady(true);
 
           // Gate startup on foreground state
-          if (currentAppState.current === 'active') {
-            controller.startSession();
-          } else {
-            // Finished in background: stay paused until explicit foreground resume
-            controller.startSession({startPaused: true});
-          }
+          const {startPaused} = determineInitialSessionState(
+            currentAppState.current,
+          );
+          controller.startSession({startPaused});
         } catch (err: any) {
           console.error('[LiveSessionScreen] Model init failed:', err);
           if (!isCancelled) {
@@ -277,7 +211,10 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
               isCameraReady &&
               !controller.isPaused
             }
-            onInitialized={() => setIsCameraReady(true)}
+            onInitialized={() => {
+              isCameraReadyRef.current = true;
+              setIsCameraReady(true);
+            }}
             photo={true}
           />
         ) : (

@@ -1,9 +1,30 @@
-import {AppStateStatus} from 'react-native';
+import type {AppStateStatus} from 'react-native';
+import {
+  createProductionVisionAdapter,
+  determineInitialSessionState,
+} from '../adapters/LiveSessionAdapters';
 import {
   CompanionSessionController,
   VisionAdapter,
   SpeechAdapter,
 } from '../controllers/CompanionSessionController';
+import {modelStore} from '../../store/ModelStore';
+
+jest.mock('../../store/ModelStore', () => ({
+  modelStore: {
+    startImageCompletion: jest.fn(),
+    abortActiveGeneration: jest.fn(),
+  },
+}));
+
+jest.mock('../utils/imageResize', () => ({
+  deleteTemporaryFile: jest.fn().mockResolvedValue(true),
+  resizeAndEncodeImage: jest.fn().mockResolvedValue({
+    base64: 'data:image/jpeg;base64,mockb64',
+    width: 512,
+    height: 384,
+  }),
+}));
 
 const flushPromises = async () => {
   for (let i = 0; i < 10; i++) {
@@ -12,7 +33,7 @@ const flushPromises = async () => {
   }
 };
 
-describe('LiveSessionAdapters & Background Latching Regressions', () => {
+describe('Production LiveSessionAdapters & Background Latching', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
@@ -22,13 +43,12 @@ describe('LiveSessionAdapters & Background Latching Regressions', () => {
     jest.useRealTimers();
   });
 
-  // Fix 4: Production abort adapter regression
   it('production vision adapter waits for real in-flight generation promise to settle on abort', async () => {
     let generationSettled = false;
     let abortCalled = false;
     let resolveNativeCompletion: () => void;
 
-    const mockStartImageCompletion = jest.fn().mockImplementation(() => {
+    (modelStore.startImageCompletion as jest.Mock).mockImplementation(() => {
       return new Promise<void>(resolve => {
         resolveNativeCompletion = () => {
           generationSettled = true;
@@ -37,45 +57,24 @@ describe('LiveSessionAdapters & Background Latching Regressions', () => {
       });
     });
 
-    const mockAbortActiveGeneration = jest.fn().mockImplementation(() => {
+    (modelStore.abortActiveGeneration as jest.Mock).mockImplementation(() => {
       abortCalled = true;
-      // In production, abortActiveGeneration is VOID and synchronous (signal-only)
     });
 
-    // Mirror production adapter implementation from LiveSessionScreen
-    let activeGenPromise: Promise<string> | null = null;
-    const visionAdapter: VisionAdapter = {
-      captureFrame: jest.fn().mockResolvedValue({
-        filePath: '/tmp/f.jpg',
-        base64: 'b64',
-        width: 512,
-        height: 384,
-      }),
-      generateDescription: async () => {
-        const promise = (async () => {
-          await mockStartImageCompletion();
-          return 'Observation text';
-        })();
-        activeGenPromise = promise;
-        try {
-          return await promise;
-        } finally {
-          if (activeGenPromise === promise) {
-            activeGenPromise = null;
-          }
-        }
-      },
-      abortGeneration: async () => {
-        mockAbortActiveGeneration();
-        if (activeGenPromise) {
-          try {
-            await activeGenPromise;
-          } catch {
-            // Settle on abort without throwing
-          }
-        }
-      },
+    const cameraRef = {
+      current: {
+        takePhoto: jest.fn().mockResolvedValue({path: '/tmp/test.jpg'}),
+      } as any,
     };
+    const isCameraReadyRef = {current: true};
+    const activeGenPromiseRef = {current: null as Promise<string> | null};
+
+    // Instantiate REAL production vision adapter
+    const visionAdapter = createProductionVisionAdapter({
+      cameraRef,
+      isCameraReadyRef,
+      activeGenPromiseRef,
+    });
 
     // Start generation
     const genPromise = visionAdapter.generateDescription('b64');
@@ -104,9 +103,39 @@ describe('LiveSessionAdapters & Background Latching Regressions', () => {
     expect(generationSettled).toBe(true);
   });
 
-  // Fix 5: Deferred initialization & background latching regression
+  it('production vision adapter gates capture on camera hardware and isCameraReadyRef', async () => {
+    const cameraRef = {current: null as any};
+    const isCameraReadyRef = {current: false};
+    const activeGenPromiseRef = {current: null};
+
+    const visionAdapter = createProductionVisionAdapter({
+      cameraRef,
+      isCameraReadyRef,
+      activeGenPromiseRef,
+    });
+
+    // Hardware not present -> throws
+    await expect(visionAdapter.captureFrame()).rejects.toThrow(
+      'Camera hardware not available or not ready',
+    );
+
+    // Hardware present, but not ready -> throws
+    cameraRef.current = {
+      takePhoto: jest.fn().mockResolvedValue({path: '/tmp/photo.jpg'}),
+    };
+    await expect(visionAdapter.captureFrame()).rejects.toThrow(
+      'Camera hardware not available or not ready',
+    );
+
+    // Ready -> succeeds
+    isCameraReadyRef.current = true;
+    const frame = await visionAdapter.captureFrame();
+    expect(frame.width).toBe(512);
+    expect(frame.filePath).toBe('/tmp/photo.jpg');
+  });
+
   it('deferred model initialization in background transitions to PAUSED without starting captures', async () => {
-    let currentAppState: AppStateStatus = 'background';
+    const currentAppState: AppStateStatus = 'background';
     const mockVision: jest.Mocked<VisionAdapter> = {
       captureFrame: jest.fn().mockResolvedValue({
         filePath: '/tmp/capture.jpg',
@@ -131,14 +160,9 @@ describe('LiveSessionAdapters & Background Latching Regressions', () => {
       inferenceTimeoutMs: 5000,
     });
 
-    // Simulate model initialization completing while in the background
-    // (AppState is 'background')
-    const startForState = (state: AppStateStatus) =>
-      state === 'active'
-        ? controller.startSession()
-        : controller.startSession({startPaused: true});
-
-    await startForState(currentAppState);
+    // Use production determineInitialSessionState logic
+    const {startPaused} = determineInitialSessionState(currentAppState);
+    await controller.startSession({startPaused});
     await flushPromises();
 
     // Must be in PAUSED state
@@ -148,7 +172,6 @@ describe('LiveSessionAdapters & Background Latching Regressions', () => {
     expect(mockVision.captureFrame).not.toHaveBeenCalled();
 
     // Return to foreground (active)
-    currentAppState = 'active';
     await controller.handleAppStateChange('active');
     await flushPromises();
 

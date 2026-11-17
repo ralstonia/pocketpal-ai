@@ -421,3 +421,150 @@ describe('Independent delayed teardown checks', () => {
     expect(c.state).toBe('IDLE');
   });
 });
+
+describe('Second review pending start and speech stop regressions', () => {
+  const deferred = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>(r => {
+      resolve = r;
+    });
+    return {promise, resolve};
+  };
+
+  function setup() {
+    const vision = {
+      captureFrame: jest.fn().mockResolvedValue({
+        filePath: '/tmp/f.jpg',
+        base64: 'b64',
+        width: 512,
+        height: 384,
+      }),
+      generateDescription: jest
+        .fn()
+        .mockImplementation(() => new Promise<string>(() => {})),
+      abortGeneration: jest.fn().mockResolvedValue(undefined),
+    };
+    const speech = {
+      speak: jest.fn().mockResolvedValue(undefined),
+      stop: jest.fn().mockResolvedValue(undefined),
+      isSpeaking: jest.fn().mockReturnValue(false),
+    };
+    return {
+      vision,
+      speech,
+      c: new CompanionSessionController({
+        visionAdapter: vision,
+        speechAdapter: speech,
+      }),
+    };
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('End cancels a pending start before delayed speech stop settles', async () => {
+    const {c, vision, speech} = setup();
+    const stopping = deferred();
+    speech.stop.mockImplementationOnce(() => stopping.promise);
+    const starting = c.startSession();
+    await flushPromises();
+    await c.endSession();
+    stopping.resolve();
+    await starting;
+    await flushPromises();
+    expect(c.state).toBe('IDLE');
+    expect(vision.captureFrame).not.toHaveBeenCalled();
+  });
+
+  it('Resume waits for pause speech stop before capturing another frame', async () => {
+    const {c, vision, speech} = setup();
+    await c.startSession();
+    await flushPromises();
+    const stopping = deferred();
+    speech.stop.mockImplementationOnce(() => stopping.promise);
+    const pausing = c.pause();
+    await flushPromises();
+    c.resume();
+    await flushPromises();
+    expect(vision.captureFrame).toHaveBeenCalledTimes(1);
+    stopping.resolve();
+    await pausing;
+    await flushPromises();
+  });
+
+  it('Backgrounding during pending start initializes as PAUSED without capturing frames', async () => {
+    const {c, vision, speech} = setup();
+    const stopping = deferred();
+    speech.stop.mockImplementationOnce(() => stopping.promise);
+    const starting = c.startSession();
+    await flushPromises();
+
+    // App state changes to background while start is awaiting speech stop
+    await c.handleAppStateChange('background');
+    stopping.resolve();
+    await starting;
+    await flushPromises();
+
+    // Session must initialize into PAUSED state without capturing
+    expect(c.state).toBe('PAUSED');
+    expect(c.isPaused).toBe(true);
+    expect(vision.captureFrame).not.toHaveBeenCalled();
+
+    // Foregrounding must NOT auto-resume
+    await c.handleAppStateChange('active');
+    await flushPromises();
+    expect(c.state).toBe('PAUSED');
+    expect(vision.captureFrame).not.toHaveBeenCalled();
+
+    // Explicit resume starts capture
+    c.resume();
+    await flushPromises();
+    expect(vision.captureFrame).toHaveBeenCalledTimes(1);
+  });
+
+  it('Concurrent starts: earlier start is superseded and does not double-capture', async () => {
+    const {c, vision, speech} = setup();
+    const stopping1 = deferred();
+    speech.stop.mockImplementationOnce(() => stopping1.promise);
+
+    // Call startSession twice in rapid succession
+    const start1 = c.startSession();
+    await flushPromises();
+    const start2 = c.startSession();
+    await flushPromises();
+
+    stopping1.resolve();
+    await start1;
+    await start2;
+    await flushPromises();
+
+    // Exactly one capture initiated by the second start
+    expect(vision.captureFrame).toHaveBeenCalledTimes(1);
+    expect(c.isActive).toBe(true);
+  });
+
+  it('Unmount during pending start leaves controller in IDLE with 0 captures', async () => {
+    const {c, vision, speech} = setup();
+    const stopping = deferred();
+    speech.stop.mockImplementationOnce(() => stopping.promise);
+
+    const starting = c.startSession();
+    await flushPromises();
+
+    // Component unmount effect calls endSession()
+    await c.endSession();
+    stopping.resolve();
+    await starting;
+    await flushPromises();
+
+    expect(c.state).toBe('IDLE');
+    expect(c.isActive).toBe(false);
+    expect(vision.captureFrame).not.toHaveBeenCalled();
+  });
+});

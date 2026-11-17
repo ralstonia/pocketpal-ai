@@ -8,8 +8,8 @@
 - **Source Branch:** `feat/companion-preview`
 - **Base Commit:** `2134f1f` (`feat/video-pal-tts`)
 - **Deliverable APK:** `review/Companion-Preview-arm64.apk`
-- **Deliverable APK SHA-256:** `197f43dde14060ff24f7945bfdeb0d176dc0dee13babbeee17b9cd2bbdacdc42`
-- **Original Working Base App:** Unmodified at `/Users/ramn/opencoder/builds/pocketpal-tts`
+- **Deliverable APK SHA-256:** `50df0de1c32a47a0aa3159e31eb07455cc17ba4ceb670e9c8f57a4b3889b6c4c`
+- **Original Base Applications:** Preserved unmodified at `/Users/ramn/opencoder/builds/pocketpal-tts`
 
 ---
 
@@ -59,7 +59,7 @@ and mirrored to:
    ```bash
    adb devices -l
    ```
-   (Accept the RSA prompt on the device screen if prompted).
+   (Accept the RSA authorization prompt on the device screen if prompted).
 
 ### Installing the APK
 ```bash
@@ -80,7 +80,7 @@ adb shell am start -n dev.ramn.companion.preview/com.pocketpalai.MainActivity
 
 ## 4. Verification Commands
 
-### Automated Test Suite (12/12 PASS)
+### Automated Test Suite (28/28 PASS)
 ```bash
 PATH="/Users/ramn/.nvm/versions/node/v22.22.1/bin:$PATH"
 cd /Users/ramn/opencoder/builds/companion-preview
