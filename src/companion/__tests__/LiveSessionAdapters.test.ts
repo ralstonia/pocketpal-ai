@@ -133,11 +133,12 @@ describe('LiveSessionAdapters & Background Latching Regressions', () => {
 
     // Simulate model initialization completing while in the background
     // (AppState is 'background')
-    if (currentAppState === 'active') {
-      await controller.startSession();
-    } else {
-      await controller.startSession({startPaused: true});
-    }
+    const startForState = (state: AppStateStatus) =>
+      state === 'active'
+        ? controller.startSession()
+        : controller.startSession({startPaused: true});
+
+    await startForState(currentAppState);
     await flushPromises();
 
     // Must be in PAUSED state
