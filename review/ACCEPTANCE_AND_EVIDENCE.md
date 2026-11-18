@@ -200,7 +200,7 @@ PASS: every declared library, asset and backend symbol is present.
 
 ## 5. Physical Device Acceptance Status & Pending Checklist
 
-At the time of this build, `adb devices -l` reports no physical device attached (`List of devices attached: [empty]`).
+Initial Gemini assembly had no device attached. Codex subsequently performed the bounded physical checks recorded in the 18 November follow-up below; quality, benchmark and fault-injection coverage remain explicitly partial.
 Per the build brief requirements:
 > *"Where the phone is unavailable, produce the APK and exact pending checklist; do not mark device acceptance complete."*
 
@@ -211,8 +211,8 @@ Per the build brief requirements:
 - Payload, signature, and zipalign: PASS
 - APK artifact: Produced, hashed, and mirrored in `review/Companion-Preview-arm64.apk`
 
-### Device-Dependent Acceptance Checklist (Pending Physical Attachment of Galaxy Note20 Ultra SM-N986B):
-The following bounded device verification runs once the physical device is connected:
+### Device-dependent checklist — consult observed coverage below
+Use this checklist for remaining coverage. Do not treat every item as passed from the smoke checks below:
 1. **Asset Retention via `install -r`:**
    ```bash
    adb install -r review/Companion-Preview-arm64.apk
