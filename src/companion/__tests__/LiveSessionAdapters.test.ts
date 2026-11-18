@@ -187,4 +187,54 @@ describe('Production LiveSessionAdapters & Background Latching', () => {
     // Now capture starts
     expect(mockVision.captureFrame).toHaveBeenCalledTimes(1);
   });
+
+  it('production vision adapter composes prompt and passes scoped completion settings to ModelStore', async () => {
+    (modelStore.startImageCompletion as jest.Mock).mockImplementation(
+      async (params: any) => {
+        params.onToken?.('Observed text');
+        params.onComplete?.('Observed text');
+      },
+    );
+
+    const cameraRef = {current: null as any};
+    const isCameraReadyRef = {current: true};
+    const activeGenPromiseRef = {current: null as Promise<string> | null};
+
+    const visionAdapter = createProductionVisionAdapter({
+      cameraRef,
+      isCameraReadyRef,
+      activeGenPromiseRef,
+    });
+
+    const snapshot = {
+      modelId: 'standard',
+      personalityId: 'playful',
+      promptVersion: '1.0',
+      focus: 'Focus on any books',
+      completionSettings: {
+        n_predict: 64,
+        temperature: 0.2,
+      },
+    };
+
+    const result = await visionAdapter.generateDescription(
+      'mock_b64',
+      undefined,
+      undefined,
+      snapshot,
+    );
+
+    expect(result).toBe('Observed text');
+    expect(modelStore.startImageCompletion).toHaveBeenCalledTimes(1);
+
+    const callArgs = (modelStore.startImageCompletion as jest.Mock).mock
+      .calls[0][0];
+    expect(callArgs.prompt).toContain('Focus on any books');
+    expect(callArgs.systemMessage).toContain('Playful');
+    expect(callArgs.systemMessage).toContain('Strict visual grounding rules');
+    expect(callArgs.completionSettings).toEqual({
+      n_predict: 64,
+      temperature: 0.2,
+    });
+  });
 });

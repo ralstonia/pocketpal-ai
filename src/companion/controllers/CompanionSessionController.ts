@@ -12,10 +12,23 @@ export type SessionState =
   | 'PAUSED'
   | 'ERROR';
 
+export interface TurnConfigurationSnapshot {
+  modelId: string;
+  personalityId: string;
+  promptVersion: string;
+  focus?: string;
+  completionSettings: {
+    n_predict: number;
+    temperature: number;
+  };
+}
+
 export interface TranscriptItem {
   id: string;
   text: string;
   timestamp: number;
+  personality?: string;
+  modelId?: string;
 }
 
 export interface TurnTimings {
@@ -38,6 +51,7 @@ export interface VisionAdapter {
     base64Image: string,
     onToken?: (token: string) => void,
     signal?: {aborted: boolean},
+    snapshot?: TurnConfigurationSnapshot,
   ) => Promise<string>;
   abortGeneration: () => Promise<void>;
 }
@@ -53,6 +67,7 @@ export interface CompanionControllerOptions {
   speechAdapter: SpeechAdapter;
   defaultCooldownMs?: number;
   inferenceTimeoutMs?: number;
+  getConfigurationSnapshot?: () => TurnConfigurationSnapshot;
 }
 
 /**
@@ -89,6 +104,7 @@ export class CompanionSessionController {
 
   private visionAdapter: VisionAdapter;
   private speechAdapter: SpeechAdapter;
+  private getConfigurationSnapshot?: () => TurnConfigurationSnapshot;
 
   private sessionToken: string | null = null;
   private currentTurnToken: string | null = null;
@@ -102,6 +118,7 @@ export class CompanionSessionController {
   constructor(options: CompanionControllerOptions) {
     this.visionAdapter = options.visionAdapter;
     this.speechAdapter = options.speechAdapter;
+    this.getConfigurationSnapshot = options.getConfigurationSnapshot;
     if (options.defaultCooldownMs !== undefined) {
       this.cooldownDurationMs = options.defaultCooldownMs;
     }
@@ -366,6 +383,16 @@ export class CompanionSessionController {
     const turnToken = `turn-${sessionAtStart}-${++this.turnCount}`;
     this.currentTurnToken = turnToken;
 
+    // Snapshot configuration for this turn
+    const snapshot: TurnConfigurationSnapshot = this.getConfigurationSnapshot
+      ? this.getConfigurationSnapshot()
+      : {
+          modelId: 'standard',
+          personalityId: 'calm',
+          promptVersion: '1.0',
+          completionSettings: {n_predict: 64, temperature: 0.2},
+        };
+
     const timings: TurnTimings = {};
     const turnStartTime = Date.now();
 
@@ -436,6 +463,7 @@ export class CompanionSessionController {
               return aborted;
             },
           },
+          snapshot,
         );
       } finally {
         if (currentTimeoutTimer) {
@@ -481,11 +509,13 @@ export class CompanionSessionController {
         this.currentDescription = trimmedText;
         this.lastSpokenDescription = trimmedText;
         this.lastNormalizedDescription = normalized;
-        // Record in session transcript
+        // Record in session transcript with turn snapshot metadata
         this.transcript.push({
           id: `obs-${Date.now()}`,
           text: trimmedText,
           timestamp: Date.now(),
+          personality: snapshot.personalityId,
+          modelId: snapshot.modelId,
         });
       });
 

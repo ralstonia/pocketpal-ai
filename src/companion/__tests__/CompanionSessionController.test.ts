@@ -567,4 +567,62 @@ describe('Second review pending start and speech stop regressions', () => {
     expect(c.isActive).toBe(false);
     expect(vision.captureFrame).not.toHaveBeenCalled();
   });
+
+  it('records turn configuration snapshot in transcript items', async () => {
+    const {vision, speech} = setup();
+    vision.generateDescription.mockResolvedValue(
+      'A lovely plant on the windowsill.',
+    );
+    const currentConfig = {
+      modelId: 'standard',
+      personalityId: 'calm',
+      promptVersion: '1.0',
+      focus: undefined,
+      completionSettings: {n_predict: 64, temperature: 0.2},
+    };
+
+    const c = new CompanionSessionController({
+      visionAdapter: vision,
+      speechAdapter: speech,
+      defaultCooldownMs: 2000,
+      inferenceTimeoutMs: 5000,
+      getConfigurationSnapshot: () => currentConfig,
+    });
+
+    await c.startSession();
+    await flushPromises();
+
+    expect(c.transcript).toHaveLength(1);
+    expect(c.transcript[0].personality).toBe('calm');
+    expect(c.transcript[0].modelId).toBe('standard');
+  });
+
+  it('snapshot isolation: pause immediately invalidates turn and late generation callback cannot play', async () => {
+    const {c, vision, speech} = setup();
+    let resolveGen: (text: string) => void;
+    vision.generateDescription.mockImplementation(
+      () =>
+        new Promise<string>(resolve => {
+          resolveGen = resolve;
+        }),
+    );
+
+    await c.startSession();
+    await flushPromises();
+
+    expect(c.state).toBe('GENERATING');
+
+    // User pauses (e.g. opens settings sheet)
+    await c.pause();
+    expect(c.state).toBe('PAUSED');
+
+    // Late generation settles from old turn
+    resolveGen!('Late text that should be ignored');
+    await flushPromises();
+
+    // Must not have transitioned to SPEAKING or updated transcript
+    expect(c.state).toBe('PAUSED');
+    expect(c.transcript).toHaveLength(0);
+    expect(speech.speak).not.toHaveBeenCalled();
+  });
 });

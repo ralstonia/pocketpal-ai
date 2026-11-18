@@ -1,40 +1,31 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useRef, useState, useCallback, useMemo} from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   AppState,
-  AppStateStatus,
   ActivityIndicator,
+  Alert,
+  AppStateStatus,
 } from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
+import {Camera, useCameraDevice} from 'react-native-vision-camera';
 import {observer} from 'mobx-react';
-import {
-  Camera,
-  useCameraDevices,
-  getCameraDevice,
-  CameraDevice,
-} from 'react-native-vision-camera';
 import {companionColors} from '../theme/colors';
 import {EyeOrb} from '../components/EyeOrb';
 import {TranscriptSheet} from '../components/TranscriptSheet';
 import {SettingsSheet} from '../components/SettingsSheet';
-import {
-  CompanionSessionController,
-  VisionAdapter,
-  SpeechAdapter,
-} from '../controllers/CompanionSessionController';
+import {ModelSelectionSheet} from '../components/ModelSelectionSheet';
+import {CompanionSessionController} from '../controllers/CompanionSessionController';
 import {
   createProductionVisionAdapter,
   createProductionSpeechAdapter,
   determineInitialSessionState,
 } from '../adapters/LiveSessionAdapters';
 import {modelStore} from '../../store/ModelStore';
-import {LOOKIE_DEFAULT_MODEL} from '../../store/builtinPalModels';
-import {chatSessionRepository} from '../../repositories/ChatSessionRepository';
-import {defaultCompletionParams} from '../../utils/completionSettingsVersions';
 import {companionSettings} from '../store/companionSettings';
+import {CuratedModelId, getPalModelForCurated} from '../models/curatedModels';
 
 interface LiveSessionScreenProps {
   onEndSession: () => void;
@@ -42,28 +33,29 @@ interface LiveSessionScreenProps {
 
 export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
   ({onEndSession}) => {
+    const [isModelReady, setIsModelReady] = useState(false);
+    const [initError, setInitError] = useState<string | null>(null);
     const [showTranscript, setShowTranscript] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
-    const [isModelReady, setIsModelReady] = useState(false);
+    const [showModelSheet, setShowModelSheet] = useState(false);
+    const [isSwitchingModel, setIsSwitchingModel] = useState(false);
     const [isCameraReady, setIsCameraReady] = useState(false);
     const [isForeground, setIsForeground] = useState(
       AppState.currentState === 'active',
     );
-    const [initError, setInitError] = useState<string | null>(null);
 
-    const currentAppState = useRef<AppStateStatus>(
-      (AppState.currentState || 'active') as AppStateStatus,
-    );
-    const cameraRef = useRef<Camera>(null);
+    const cameraRef = useRef<Camera | null>(null);
     const isCameraReadyRef = useRef<boolean>(false);
     const activeGenPromiseRef = useRef<Promise<string> | null>(null);
+    const currentAppState = useRef<AppStateStatus>(
+      (AppState.currentState ?? 'active') as AppStateStatus,
+    );
 
-    const devices = useCameraDevices();
-    const device: CameraDevice | undefined =
-      getCameraDevice(devices, 'back') ?? devices[0];
+    // Prefer back-facing camera for pointing at physical environment
+    const device = useCameraDevice('back');
 
-    // Build the Vision and Speech adapters with stable reference identity
-    const visionAdapter: VisionAdapter = useMemo(
+    // Production adapters bound to real camera and PocketPal models
+    const visionAdapter = useMemo(
       () =>
         createProductionVisionAdapter({
           cameraRef,
@@ -73,10 +65,21 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
       [],
     );
 
-    const speechAdapter: SpeechAdapter = useMemo(
-      () => createProductionSpeechAdapter(),
-      [],
-    );
+    const speechAdapter = useMemo(() => createProductionSpeechAdapter(), []);
+
+    // Configuration snapshot callback per turn
+    const getConfigurationSnapshot = useCallback(() => {
+      return {
+        modelId: companionSettings.selectedModelId,
+        personalityId: companionSettings.personality,
+        promptVersion: '1.0',
+        focus: companionSettings.activeFocus.trim() || undefined,
+        completionSettings: {
+          n_predict: 64,
+          temperature: 0.2,
+        },
+      };
+    }, []);
 
     const controller = useMemo(
       () =>
@@ -85,8 +88,9 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
           speechAdapter,
           defaultCooldownMs: companionSettings.cooldownDurationMs,
           inferenceTimeoutMs: 30000,
+          getConfigurationSnapshot,
         }),
-      [visionAdapter, speechAdapter],
+      [visionAdapter, speechAdapter, getConfigurationSnapshot],
     );
 
     // Sync settings store with controller
@@ -95,24 +99,19 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
       controller.setCooldownDuration(companionSettings.cooldownDurationMs);
     }, [controller]);
 
-    // Initialize model context and enforce concise completion settings
+    // Initialize model context for currently selected model
     useEffect(() => {
       let isCancelled = false;
 
       const initModel = async () => {
         try {
-          // Enforce bounded, concise generation settings via supported ChatSessionRepository API
-          await chatSessionRepository.saveGlobalCompletionSettings({
-            ...defaultCompletionParams,
-            n_predict: 64,
-            temperature: 0.2,
-          });
+          const targetModel = getPalModelForCurated(
+            companionSettings.selectedModelId,
+          );
 
-          const targetModel = LOOKIE_DEFAULT_MODEL;
-
-          // Find projection model
+          // Find matching projection model
           const projModelId = targetModel.defaultProjectionModel;
-          const projectionModel = modelStore.availableModels.find(
+          const projectionModel = modelStore.models.find(
             m => m.id === projModelId,
           );
 
@@ -160,6 +159,8 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
 
     const handleEnd = useCallback(async () => {
       await controller.endSession();
+      // Invariant: Session-only active focus is cleared on End
+      companionSettings.resetSessionFocus();
       onEndSession();
     }, [controller, onEndSession]);
 
@@ -170,6 +171,80 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
         controller.pause();
       }
     }, [controller]);
+
+    // Sheet opening actions pause capture, generation and audio per brief
+    const handleOpenSettings = useCallback(async () => {
+      await controller.pause();
+      setShowSettings(true);
+    }, [controller]);
+
+    const handleOpenTranscript = useCallback(async () => {
+      await controller.pause();
+      setShowTranscript(true);
+    }, [controller]);
+
+    const handleOpenModelSheet = useCallback(async () => {
+      await controller.pause();
+      setShowModelSheet(true);
+    }, [controller]);
+
+    // Model switching requires paused session and leaves session paused
+    const handleSwitchModel = useCallback(
+      async (newModelId: CuratedModelId) => {
+        if (newModelId === companionSettings.selectedModelId) return;
+
+        await controller.pause();
+        setIsSwitchingModel(true);
+
+        try {
+          const palModel = getPalModelForCurated(newModelId);
+          const projModelId = palModel.defaultProjectionModel;
+          const projectionModel = modelStore.models.find(
+            m => m.id === projModelId,
+          );
+
+          let projPath: string | undefined;
+          if (projectionModel) {
+            projPath = await modelStore.getModelFullPath(projectionModel);
+          }
+
+          // Context init safely releases old context and loads new context
+          await modelStore.initContext(palModel, projPath);
+
+          companionSettings.setSelectedModelId(newModelId);
+          setShowModelSheet(false);
+        } catch (switchErr: any) {
+          console.warn('[LiveSessionScreen] Model switch failed:', switchErr);
+          Alert.alert(
+            'Model Switch Failed',
+            switchErr?.message ||
+              'Failed to load selected model. Retaining current model.',
+          );
+        } finally {
+          setIsSwitchingModel(false);
+          // Invariant: Model switch leaves session in PAUSED state
+        }
+      },
+      [controller],
+    );
+
+    const handleDownloadModel = useCallback(async (modelId: CuratedModelId) => {
+      const palModel = getPalModelForCurated(modelId);
+      if (palModel.hfModel && palModel.hfModelFile) {
+        try {
+          await modelStore.downloadHFModel(
+            palModel.hfModel,
+            palModel.hfModelFile,
+            {enableVision: true},
+          );
+        } catch (err: any) {
+          Alert.alert(
+            'Download Failed',
+            err?.message || 'Could not initiate model download.',
+          );
+        }
+      }
+    }, []);
 
     // Status pill text
     const getStatusText = () => {
@@ -277,13 +352,24 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
 
               <TouchableOpacity
                 style={styles.iconButton}
-                onPress={() => setShowSettings(true)}
+                onPress={handleOpenSettings}
                 accessibilityRole="button"
                 accessibilityLabel="Open settings">
                 <Text style={styles.iconButtonText}>⚙️</Text>
               </TouchableOpacity>
             </View>
           </View>
+
+          {/* Active Focus Pill Indicator */}
+          {companionSettings.activeFocus.trim().length > 0 && (
+            <View style={styles.focusIndicatorContainer}>
+              <View style={styles.focusIndicatorPill}>
+                <Text style={styles.focusIndicatorText} numberOfLines={1}>
+                  🎯 {companionSettings.activeFocus.trim()}
+                </Text>
+              </View>
+            </View>
+          )}
         </SafeAreaView>
 
         {/* Bottom Floating Chrome: Observation Overlay & Primary Controls */}
@@ -304,7 +390,7 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
             {/* Transcript Modal Button */}
             <TouchableOpacity
               style={styles.controlBtn}
-              onPress={() => setShowTranscript(true)}
+              onPress={handleOpenTranscript}
               accessibilityRole="button"
               accessibilityLabel="View session transcript">
               <Text style={styles.controlBtnText}>
@@ -345,6 +431,8 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
         <TranscriptSheet
           visible={showTranscript}
           transcript={controller.transcript}
+          personalityId={companionSettings.personality}
+          modelId={companionSettings.selectedModelId}
           onClose={() => setShowTranscript(false)}
           onClear={() => controller.clearTranscript()}
         />
@@ -362,7 +450,21 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
             controller.setCooldownDuration(ms);
             companionSettings.setCooldownDuration(ms);
           }}
+          onOpenModelSheet={() => {
+            setShowSettings(false);
+            handleOpenModelSheet();
+          }}
           onClose={() => setShowSettings(false)}
+        />
+
+        {/* Curated Model Selection Sheet */}
+        <ModelSelectionSheet
+          visible={showModelSheet}
+          selectedModelId={companionSettings.selectedModelId}
+          isSwitchingModel={isSwitchingModel}
+          onSelectModel={handleSwitchModel}
+          onDownloadModel={handleDownloadModel}
+          onClose={() => setShowModelSheet(false)}
         />
       </View>
     );
@@ -450,6 +552,25 @@ const styles = StyleSheet.create({
   },
   iconButtonText: {
     fontSize: 18,
+  },
+  focusIndicatorContainer: {
+    alignItems: 'center',
+    paddingHorizontal: 24,
+    marginTop: 4,
+  },
+  focusIndicatorPill: {
+    backgroundColor: 'rgba(37, 55, 46, 0.88)',
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(220, 234, 181, 0.3)',
+    maxWidth: '90%',
+  },
+  focusIndicatorText: {
+    fontSize: 12,
+    color: companionColors.accentLime,
+    fontWeight: '500',
   },
   bottomChromeContainer: {
     position: 'absolute',

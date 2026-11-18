@@ -37,7 +37,7 @@ export const LOOKIE_DEFAULT_MODEL: Model = {
   id: 'ggml-org/SmolVLM-500M-Instruct-GGUF/SmolVLM-500M-Instruct-Q8_0.gguf',
   author: 'ggml-org',
   repo: 'SmolVLM-500M-Instruct-GGUF',
-  name: 'SmolVLM2-500M-Instruct (Q8_0)',
+  name: 'SmolVLM-500M-Instruct (Q8_0)',
   type: 'SmolVLM',
   capabilities: ['vision'],
   visionEnabled: true,
@@ -80,4 +80,70 @@ export const LOOKIE_DEFAULT_MODEL: Model = {
   ],
   defaultProjectionModel:
     'ggml-org/SmolVLM-500M-Instruct-GGUF/mmproj-SmolVLM-500M-Instruct-Q8_0.gguf',
+};
+
+export const LOOKIE_ALTERNATIVE_HF_MODEL = {
+  id: 'ggml-org/SmolVLM2-500M-Video-Instruct-GGUF',
+  author: 'ggml-org',
+  url: 'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF',
+  siblings: [
+    {
+      rfilename: 'SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+      url: 'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+      size: 436808704,
+    },
+    {
+      rfilename: 'mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+      url: 'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+      size: 108785184,
+    },
+  ],
+} as unknown as HuggingFaceModel;
+
+export const LOOKIE_ALTERNATIVE_MODEL: Model = {
+  id: 'ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+  author: 'ggml-org',
+  repo: 'SmolVLM2-500M-Video-Instruct-GGUF',
+  name: 'SmolVLM2-500M-Video-Instruct (Q8_0)',
+  type: 'SmolVLM',
+  capabilities: ['vision'],
+  visionEnabled: true,
+  size: 436808704,
+  params: 409252800,
+  isDownloaded: false,
+  downloadUrl:
+    'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+  hfUrl: 'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF',
+  progress: 0,
+  filename: 'SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+  isLocal: false,
+  origin: ModelOrigin.HF,
+  modelType: ModelType.VISION,
+  defaultChatTemplate: chatTemplates.smolVLM,
+  chatTemplate: chatTemplates.smolVLM,
+  defaultCompletionSettings: {
+    ...defaultCompletionParams,
+    n_predict: 500,
+    temperature: 0.7,
+  },
+  completionSettings: {
+    ...defaultCompletionParams,
+    n_predict: 500,
+    temperature: 0.7,
+  },
+  defaultStopWords: ['<|endoftext|>', '<|im_end|>', '<end_of_utterance>'],
+  stopWords: ['<|endoftext|>', '<|im_end|>', '<end_of_utterance>'],
+  hfModel: LOOKIE_ALTERNATIVE_HF_MODEL,
+  hfModelFile: {
+    rfilename: 'SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+    url: 'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+    size: 436808704,
+    canFitInStorage: true,
+  },
+  supportsMultimodal: true,
+  compatibleProjectionModels: [
+    'ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+  ],
+  defaultProjectionModel:
+    'ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
 };

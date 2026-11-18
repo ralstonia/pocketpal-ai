@@ -3907,6 +3907,7 @@ class ModelStore {
     image_path?: string; // For backward compatibility
     image_paths?: string[]; // New parameter for multiple images
     systemMessage?: string;
+    completionSettings?: Partial<CompletionParams>;
     onToken?: (token: string) => void;
     onComplete?: (text: string) => void;
     onError?: (error: Error) => void;
@@ -4001,6 +4002,7 @@ class ModelStore {
         ...completionParams,
         messages: messages,
         stop: stopWords,
+        ...(params.completionSettings || {}),
       } as CompletionParams;
 
       // Strip app-specific properties before passing to llama.rn

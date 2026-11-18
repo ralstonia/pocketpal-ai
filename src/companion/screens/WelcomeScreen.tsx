@@ -13,12 +13,19 @@ import {Camera} from 'react-native-vision-camera';
 import {companionColors} from '../theme/colors';
 import {EyeOrb} from '../components/EyeOrb';
 import {SettingsSheet} from '../components/SettingsSheet';
+import {ModelSelectionSheet} from '../components/ModelSelectionSheet';
 import {modelStore} from '../../store/ModelStore';
 import {ttsStore} from '../../store/TTSStore';
 import {getEngine} from '../../services/tts';
 import {downloadManager} from '../../services/downloads';
-import {LOOKIE_DEFAULT_MODEL} from '../../store/builtinPalModels';
 import {companionSettings} from '../store/companionSettings';
+import {
+  getCuratedModel,
+  getPalModelForCurated,
+  isModelPairReady,
+  getModelPairDownloadStatus,
+  CuratedModelId,
+} from '../models/curatedModels';
 import {
   isEligibleCompanionVoice,
   selectEligibleSystemVoice,
@@ -31,16 +38,21 @@ interface WelcomeScreenProps {
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
   ({onStartSession}) => {
     const [showSettings, setShowSettings] = useState(false);
+    const [showModelSheet, setShowModelSheet] = useState(false);
     const [downloadError, setDownloadError] = useState<string | null>(null);
 
-    const targetModel = LOOKIE_DEFAULT_MODEL;
-    const storeModel = modelStore.models.find(m => m.id === targetModel.id);
+    const curatedEntry = getCuratedModel(companionSettings.selectedModelId);
+    const targetModel = getPalModelForCurated(
+      companionSettings.selectedModelId,
+    );
     const projModelId = targetModel.defaultProjectionModel;
-    const projModel = modelStore.models.find(m => m.id === projModelId);
 
-    const isModelDownloaded = storeModel?.isDownloaded ?? false;
-    const isProjectorDownloaded = projModel?.isDownloaded ?? false;
-    const isVisionReady = isModelDownloaded && isProjectorDownloaded;
+    // Accurate model pair readiness and progress
+    const isVisionReady = isModelPairReady(curatedEntry, modelStore.models);
+    const visionDownloadStatus = getModelPairDownloadStatus(
+      curatedEntry,
+      modelStore.models,
+    );
 
     // Speech readiness: true if a verified offline voice is selected or text-only mode explicitly opted
     const isVoiceEligible = isEligibleCompanionVoice(ttsStore.currentVoice);
@@ -48,14 +60,21 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
     const isReady = isVisionReady && isVoiceReady;
 
     const isDownloadingModel =
+      visionDownloadStatus.isDownloading ||
       downloadManager.isDownloading(targetModel.id) ||
       (projModelId ? downloadManager.isDownloading(projModelId) : false);
+
     const isDownloadingVoice = ttsStore.phononDownloadState === 'downloading';
     const isDownloading = isDownloadingModel || isDownloadingVoice;
 
-    // ModelStore writes 0-100 percentage directly
-    const rawProgress = storeModel?.progress ?? 0;
-    const progressPercent = Math.min(100, Math.max(0, Math.round(rawProgress)));
+    // Distinct progress tracking per brief
+    const voiceProgressPercent = Math.min(
+      100,
+      Math.max(0, Math.round(ttsStore.phononDownloadProgress * 100)),
+    );
+    const progressPercent = isDownloadingVoice
+      ? voiceProgressPercent
+      : visionDownloadStatus.progressPercent;
 
     // Initialize speech store and auto-select / provision a verified offline voice on clean install
     useEffect(() => {
@@ -112,7 +131,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
       if (!isVisionReady) {
         Alert.alert(
           'Model Required',
-          'Please complete the on-device vision model and projector download before starting.',
+          `Please complete the ${curatedEntry.name} vision pair download before starting.`,
         );
         return;
       }
@@ -143,17 +162,19 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
         console.warn('Camera permission check failed:', err);
         onStartSession();
       }
-    }, [isVisionReady, isVoiceReady, onStartSession]);
+    }, [isVisionReady, isVoiceReady, curatedEntry.name, onStartSession]);
 
     const handleDownload = useCallback(async () => {
       setDownloadError(null);
       try {
         // 1. Download multimodal vision model and matching projection model
-        await modelStore.downloadHFModel(
-          targetModel.hfModel!,
-          targetModel.hfModelFile!,
-          {enableVision: true},
-        );
+        if (!isVisionReady) {
+          await modelStore.downloadHFModel(
+            targetModel.hfModel!,
+            targetModel.hfModelFile!,
+            {enableVision: true},
+          );
+        }
 
         // 2. Provision speech if no eligible offline voice is available yet
         if (!isEligibleCompanionVoice(ttsStore.currentVoice)) {
@@ -188,7 +209,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
           err?.message || 'Download failed. Please check network connection.',
         );
       }
-    }, [targetModel]);
+    }, [isVisionReady, targetModel]);
 
     const handleCancelDownload = useCallback(() => {
       if (isDownloadingModel) {
@@ -204,6 +225,32 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
       companionSettings.setMuted(true);
     }, []);
 
+    const handleSelectModelFromSheet = useCallback((id: CuratedModelId) => {
+      companionSettings.setSelectedModelId(id);
+      setShowModelSheet(false);
+    }, []);
+
+    const handleDownloadCuratedModel = useCallback(
+      async (modelId: CuratedModelId) => {
+        const palModel = getPalModelForCurated(modelId);
+        if (palModel.hfModel && palModel.hfModelFile) {
+          try {
+            await modelStore.downloadHFModel(
+              palModel.hfModel,
+              palModel.hfModelFile,
+              {enableVision: true},
+            );
+          } catch (err: any) {
+            Alert.alert(
+              'Download Failed',
+              err?.message || 'Could not initiate model download.',
+            );
+          }
+        }
+      },
+      [],
+    );
+
     return (
       <SafeAreaView style={styles.container}>
         <ScrollView
@@ -217,7 +264,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
               onPress={() => setShowSettings(true)}
               accessibilityRole="button"
               accessibilityLabel="Open settings and privacy">
-              <Text style={styles.settingsIconText}>Privacy</Text>
+              <Text style={styles.settingsIconText}>Settings</Text>
             </TouchableOpacity>
           </View>
 
@@ -226,8 +273,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
             <EyeOrb state={isDownloading ? 'GENERATING' : 'READY'} size={88} />
             <Text style={styles.appName}>Companion Preview</Text>
             <Text style={styles.tagline}>
-              An observant, calm companion that notices and speaks what you show
-              it.
+              An observant companion that notices and speaks what you show it.
             </Text>
           </View>
 
@@ -238,9 +284,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
               <Text style={styles.setupBadge}>Offline</Text>
             </View>
             <Text style={styles.setupDescription}>
-              Runs SmolVLM-500M and local neural speech entirely on your phone.
-              One-time download: ~545 MB vision pair + 67 MB voice. No cloud
-              accounts, subscriptions, or telemetry.
+              Runs on-device vision and local neural speech entirely on your
+              phone. One-time download: ~545 MB vision pair + ~67 MB voice. Core
+              processing runs on device without cloud LLMs or subscriptions.
             </Text>
 
             {/* Model & Voice Status Section */}
@@ -249,6 +295,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
                 <View style={styles.readyBadge}>
                   <Text style={styles.readyBadgeText}>
                     ✓ Vision model and voice ready on device
+                  </Text>
+                  <Text style={styles.modelInfoText}>
+                    Model: {curatedEntry.name}
                   </Text>
                   {isVoiceEligible && ttsStore.currentVoice && (
                     <Text style={styles.voiceInfoText}>
@@ -270,8 +319,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
                   <View style={styles.progressHeader}>
                     <Text style={styles.progressLabel}>
                       {isDownloadingVoice
-                        ? 'Downloading voice assets...'
-                        : 'Downloading vision pair...'}
+                        ? 'Downloading voice assets (Phonon 31M)...'
+                        : `Downloading vision pair (${curatedEntry.displayName})...`}
                     </Text>
                     <Text style={styles.progressPercent}>
                       {progressPercent}%
@@ -307,7 +356,11 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
                     <Text style={styles.downloadBtnText}>
                       {downloadError
                         ? 'Retry Download'
-                        : 'Download Model & Voice (~612 MB)'}
+                        : !isVisionReady && !isVoiceReady
+                          ? 'Download Model & Voice (~612 MB)'
+                          : !isVisionReady
+                            ? `Download Vision Pair (~545 MB)`
+                            : 'Download Voice (~67 MB)'}
                     </Text>
                   </TouchableOpacity>
 
@@ -349,9 +402,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
             </TouchableOpacity>
 
             <Text style={styles.privacyStatement}>
-              All vision inference and speech synthesis happen completely
-              offline on this device. No images, audio or transcripts leave your
-              phone.
+              Core vision inference and eligible speech synthesis run on-device.
+              Active transcript is cleared on End; saved presets remain until
+              deleted.
             </Text>
           </View>
         </ScrollView>
@@ -363,7 +416,20 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
           cooldownDurationMs={companionSettings.cooldownDurationMs}
           onToggleVoice={enabled => companionSettings.setMuted(!enabled)}
           onSelectCooldown={ms => companionSettings.setCooldownDuration(ms)}
+          onOpenModelSheet={() => {
+            setShowSettings(false);
+            setShowModelSheet(true);
+          }}
           onClose={() => setShowSettings(false)}
+        />
+
+        {/* Curated Model Selection Sheet */}
+        <ModelSelectionSheet
+          visible={showModelSheet}
+          selectedModelId={companionSettings.selectedModelId}
+          onSelectModel={handleSelectModelFromSheet}
+          onDownloadModel={handleDownloadCuratedModel}
+          onClose={() => setShowModelSheet(false)}
         />
       </SafeAreaView>
     );
@@ -377,67 +443,66 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingBottom: 40,
+    paddingTop: 12,
+    paddingBottom: 32,
   },
   topHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 12,
+    marginBottom: 16,
   },
   appBadge: {
     fontSize: 12,
     fontWeight: '700',
-    letterSpacing: 1.2,
-    color: companionColors.accentCoral,
-    backgroundColor: 'rgba(238, 129, 92, 0.12)',
-    paddingHorizontal: 10,
+    color: companionColors.primary,
+    backgroundColor: companionColors.surface,
     paddingVertical: 4,
-    borderRadius: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: companionColors.border,
+    letterSpacing: 0.5,
   },
   settingsIconBtn: {
     paddingVertical: 6,
     paddingHorizontal: 12,
+    backgroundColor: companionColors.surface,
     borderRadius: 8,
-    backgroundColor: 'rgba(37, 55, 46, 0.08)',
+    borderWidth: 1,
+    borderColor: companionColors.border,
   },
   settingsIconText: {
     fontSize: 13,
     fontWeight: '600',
-    color: companionColors.forestDeep,
+    color: companionColors.textPrimary,
   },
   eyeSection: {
     alignItems: 'center',
-    marginTop: 24,
-    marginBottom: 28,
+    marginVertical: 16,
   },
   appName: {
-    fontSize: 26,
+    fontSize: 24,
     fontWeight: '700',
     color: companionColors.textPrimary,
-    marginTop: 16,
-    letterSpacing: -0.3,
+    marginTop: 14,
+    letterSpacing: 0.2,
   },
   tagline: {
-    fontSize: 15,
-    color: companionColors.textMuted,
+    fontSize: 14,
+    color: companionColors.textSecondary,
     textAlign: 'center',
-    marginTop: 8,
+    marginTop: 6,
     paddingHorizontal: 20,
-    lineHeight: 22,
+    lineHeight: 20,
   },
   setupCard: {
     backgroundColor: companionColors.surface,
     borderRadius: 16,
-    padding: 20,
-    marginBottom: 24,
+    padding: 18,
     borderWidth: 1,
-    borderColor: 'rgba(37, 55, 46, 0.08)',
-    shadowColor: '#000',
-    shadowOffset: {width: 0, height: 2},
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
+    borderColor: companionColors.border,
+    marginBottom: 24,
   },
   setupHeader: {
     flexDirection: 'row',
@@ -446,44 +511,53 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   setupTitle: {
-    fontSize: 17,
-    fontWeight: '600',
-    color: companionColors.forestDeep,
+    fontSize: 16,
+    fontWeight: '700',
+    color: companionColors.textPrimary,
   },
   setupBadge: {
     fontSize: 11,
-    fontWeight: '600',
-    color: companionColors.forestMid,
+    fontWeight: '700',
+    color: companionColors.forestDeep,
     backgroundColor: companionColors.accentLime,
+    paddingVertical: 2,
     paddingHorizontal: 8,
-    paddingVertical: 3,
     borderRadius: 6,
   },
   setupDescription: {
-    fontSize: 14,
-    color: companionColors.textMuted,
-    lineHeight: 20,
+    fontSize: 13,
+    color: companionColors.textSecondary,
+    lineHeight: 18,
     marginBottom: 16,
   },
   modelStatusSection: {
-    marginTop: 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: companionColors.border,
+    paddingTop: 14,
   },
   readyBadge: {
-    backgroundColor: 'rgba(52, 103, 71, 0.1)',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+    backgroundColor: '#F5FAF6',
     borderRadius: 10,
-    alignItems: 'center',
+    padding: 12,
+    borderWidth: 1,
+    borderColor: companionColors.border,
   },
   readyBadgeText: {
-    color: companionColors.forestMid,
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
+    color: companionColors.forestMid,
+    marginBottom: 4,
+  },
+  modelInfoText: {
+    fontSize: 12,
+    color: companionColors.textPrimary,
+    fontWeight: '500',
+    marginTop: 2,
   },
   voiceInfoText: {
-    color: companionColors.textMuted,
     fontSize: 12,
-    marginTop: 4,
+    color: companionColors.textSecondary,
+    marginTop: 2,
   },
   downloadProgressContainer: {
     paddingVertical: 8,
@@ -491,11 +565,15 @@ const styles = StyleSheet.create({
   progressHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
     marginBottom: 8,
   },
   progressLabel: {
     fontSize: 13,
-    color: companionColors.textMuted,
+    fontWeight: '500',
+    color: companionColors.textPrimary,
+    flex: 1,
+    marginRight: 8,
   },
   progressPercent: {
     fontSize: 13,
@@ -574,30 +652,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     shadowColor: '#000',
     shadowOffset: {width: 0, height: 2},
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.15,
     shadowRadius: 4,
     elevation: 3,
   },
   startBtnDisabled: {
-    backgroundColor: 'rgba(37, 55, 46, 0.12)',
-    shadowOpacity: 0,
+    backgroundColor: companionColors.border,
     elevation: 0,
+    shadowOpacity: 0,
   },
   startBtnText: {
-    fontSize: 17,
-    fontWeight: '700',
     color: companionColors.forestDeep,
+    fontSize: 16,
+    fontWeight: '700',
     letterSpacing: 0.3,
   },
   startBtnTextDisabled: {
     color: companionColors.textMuted,
   },
   privacyStatement: {
-    fontSize: 12,
-    color: companionColors.textMuted,
+    fontSize: 11,
+    color: companionColors.textSecondary,
     textAlign: 'center',
-    marginTop: 16,
+    marginTop: 14,
+    lineHeight: 16,
     paddingHorizontal: 16,
-    lineHeight: 18,
   },
 });

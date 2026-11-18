@@ -6,9 +6,10 @@
 - **Target ABI:** `arm64-v8a` (64-bit ARM)
 - **Runtime:** `prodRelease` (Hermes bundled, development/debug signed for local review)
 - **Source Branch:** `feat/companion-preview`
-- **Base Commit:** `2134f1f` (`feat/video-pal-tts`)
 - **Deliverable APK:** `review/Companion-Preview-arm64.apk`
-- **Deliverable APK SHA-256:** `c1d6e3d1f23467ecaca0786644cf3dedecbcd487276af85f3a04e5850ccf287d`
+- **Deliverable APK SHA-256:** `f542a16d0d34904032d372ffea00bd3b4550dee6fe029109d159ba6e991aaa27`
+- **Deliverable APK Size:** `187,263,014` bytes (~178.6 MB)
+- **Previous APK Retained:** `review/Companion-Preview-4cf6fb6-arm64.apk` (SHA-256: `c1d6e3d1f23467ecaca0786644cf3dedecbcd487276af85f3a04e5850ccf287d`)
 - **Original Base Applications:** Preserved unmodified at `/Users/ramn/opencoder/builds/pocketpal-tts`
 
 ---
@@ -22,9 +23,9 @@ The build environment is fully bootstrapped in `/Users/ramn/companion-work` to b
   - CMake: `cmake/3.22.1`
   - NDKs: `ndk/27.3.13750724` and `ndk/28.2.13676358`
   - Command-Line Tools: `cmdline-tools/latest`
-- **Hexagon SDK:** Qualcomm Hexagon SDK 6.4.0.2 at `/Users/ramn/companion-work/hexagon-sdk/6.4.0.2` (Verified host input digest: `f56685ec2513933ab6465c44e40e8ce0263bc40751961aa2468da9cbcdfe7409`)
-- **Node.js:** Node v22.22.1 (`/Users/ramn/.nvm/versions/node/v22.22.1/bin`)
-- **Gradle:** Gradle 9.4.1 (SHA-256 verified)
+- **Hexagon SDK:** Qualcomm Hexagon SDK 6.4.0.2 at `/Users/ramn/companion-work/hexagon-sdk/6.4.0.2`
+- **Node.js:** Node v22.22.1 / v22.22.3 (`/Users/ramn/.local/bin/node` / `/Users/ramn/.nvm/versions/node/v22.22.1/bin`)
+- **Gradle:** Gradle 9.4.1
 
 ---
 
@@ -35,6 +36,7 @@ Run the build script at `/Users/ramn/opencoder/builds/companion-preview/build_co
 ### Step 1: Bundle JavaScript & Assets
 ```bash
 cd /Users/ramn/opencoder/builds/companion-preview
+export PATH="/Users/ramn/.local/bin:/Users/ramn/.yarn/bin:$PATH"
 ./build_companion_android.sh :app:createBundleProdReleaseJsAndAssets
 ```
 
@@ -61,13 +63,9 @@ and mirrored to:
    ```
    (Accept the RSA authorization prompt on the device screen if prompted).
 
-### Installing the APK
+### Installing the APK (Preserving Downloaded Models via `install -r`)
 ```bash
 adb install -r review/Companion-Preview-arm64.apk
-```
-Or from the build output directly:
-```bash
-adb install -r android/app/build/outputs/apk/prod/release/app-prod-release.apk
 ```
 
 ### Launching the Companion
@@ -80,16 +78,16 @@ adb shell am start -n dev.ramn.companion.preview/com.pocketpal.MainActivity
 
 ## 4. Verification Commands
 
-### Automated Test Suite (28/28 PASS)
+### Automated Test Suite (68/68 PASS across 7 test suites)
 ```bash
-PATH="/Users/ramn/.nvm/versions/node/v22.22.1/bin:$PATH"
+export PATH="/Users/ramn/.local/bin:/Users/ramn/.yarn/bin:$PATH"
 cd /Users/ramn/opencoder/builds/companion-preview
 yarn jest src/companion/__tests__ --coverage=false
 ```
 
 ### Static Analysis
 ```bash
-# TypeScript verification (0 errors)
+# TypeScript verification (0 errors across whole project)
 yarn tsc --noEmit
 
 # ESLint verification (0 errors, 0 warnings)
@@ -105,18 +103,13 @@ node scripts/verify-android-payload.js \
 
 ### APK Signature Check
 ```bash
-JAVA_HOME='/Users/ramn/.local/share/mise/installs/java/temurin-17.0.21+9' \
+export JAVA_HOME='/Users/ramn/.local/share/mise/installs/java/temurin-17.0.21+9'
 /Users/ramn/companion-work/android-sdk/build-tools/37.0.0/apksigner verify \
   --verbose --print-certs review/Companion-Preview-arm64.apk
 ```
 
-
-## Codex physical-device verification and safe-area correction — 17 November 2026
-
-The first installed APK generated descriptions and audible speech, but controls overlapped Samsung three-button system navigation. Four Companion views now use the existing react-native-safe-area-context SafeAreaView with appropriate top/bottom edges. The native camera preview remains full-screen; interaction controls respect system insets. No model, engine or lifecycle logic changed.
-
-Cached prodRelease assembly succeeded in3m45s. Existing28 tests, TypeScript and focused lint pass. APK signature, declared payload and16KB alignment pass. Installed APK hash was read from the device and matches the current artifact. The prior APK is retained locally as Companion-Preview-before-safe-area-arm64.apk.
-
-On Note20 Ultra SM-N986B: downloaded model assets and Zoey (Phonon31M Offline) survived install-r; camera described the authorized test objects; user confirmed audible output. Pause released the camera (Android active client list empty), Resume reactivated it, and End returned to ready setup. Backgrounding followed by foregrounding stayed Paused. A fresh session with Airplane mode on, Wi-Fi disabled and Active default network:none generated a new eyeglasses description, and the user explicitly confirmed hearing it offline. The original radio settings were restored and an active default network was confirmed afterward. Both original PocketPal packages remain installed; final app screen is ready setup with no camera client.
-
-This demonstrates bounded local functionality, not a privacy audit, general cancellation proof or store qualification. Inherited content logging and privacy wording still need later work. Local device evidence and screenshots are in /Users/ramn/Documents/Codex/2026-11-16/you/outputs/Companion Preview device test.md and companion-device-verification.json; screenshots remain outside Git.
+### Alignment Check
+```bash
+/Users/ramn/companion-work/android-sdk/build-tools/37.0.0/zipalign -c -v 4 \
+  review/Companion-Preview-arm64.apk
+```

@@ -6,6 +6,7 @@ import type {
   SpeechAdapter,
 } from '../controllers/CompanionSessionController';
 import {resizeAndEncodeImage} from '../utils/imageResize';
+import {composePrompt} from '../prompts/promptComposer';
 import {modelStore} from '../../store/ModelStore';
 import {ttsStore} from '../../store/TTSStore';
 
@@ -44,15 +45,22 @@ export function createProductionVisionAdapter(
       };
     },
 
-    generateDescription: async (base64Image, onToken, signal) => {
+    generateDescription: async (base64Image, onToken, signal, snapshot) => {
+      const composed = composePrompt({
+        personality: (snapshot?.personalityId as any) || 'calm',
+        focus: snapshot?.focus,
+      });
+
       const genPromise = (async () => {
         let fullText = '';
         await modelStore.startImageCompletion({
-          prompt:
-            'Describe what you see in the photo in one or two short, observant sentences.',
+          prompt: composed.prompt,
           image_path: base64Image,
-          systemMessage:
-            'You are an observant, calm companion. Describe what you see in the camera frame concisely in one or two plain sentences. Ground your output only in visible content, acknowledge uncertainty, and do not guess unclear text.',
+          systemMessage: composed.systemPrompt,
+          completionSettings: snapshot?.completionSettings ?? {
+            n_predict: 64,
+            temperature: 0.2,
+          },
           onToken: token => {
             if (signal?.aborted) return;
             fullText += token;

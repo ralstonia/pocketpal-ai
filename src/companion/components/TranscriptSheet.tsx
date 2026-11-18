@@ -10,10 +10,14 @@ import {
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {companionColors} from '../theme/colors';
 import {TranscriptItem} from '../controllers/CompanionSessionController';
+import {getPersonality} from '../prompts/personalities';
+import {getCuratedModel} from '../models/curatedModels';
 
 interface TranscriptSheetProps {
   visible: boolean;
   transcript: TranscriptItem[];
+  personalityId?: string;
+  modelId?: string;
   onClose: () => void;
   onClear: () => void;
 }
@@ -21,9 +25,14 @@ interface TranscriptSheetProps {
 export const TranscriptSheet: React.FC<TranscriptSheetProps> = ({
   visible,
   transcript,
+  personalityId = 'calm',
+  modelId = 'standard',
   onClose,
   onClear,
 }) => {
+  const activePersonality = getPersonality(personalityId as any);
+  const activeModel = getCuratedModel(modelId as any);
+
   const formatTime = (ts: number) => {
     const d = new Date(ts);
     return d.toLocaleTimeString([], {
@@ -45,8 +54,11 @@ export const TranscriptSheet: React.FC<TranscriptSheetProps> = ({
           style={styles.sheetContainer}>
           {/* Header */}
           <View style={styles.header}>
-            <View>
+            <View style={styles.headerTitleGroup}>
               <Text style={styles.title}>Session Transcript</Text>
+              <Text style={styles.activeConfigHeader}>
+                {activePersonality.name} · {activeModel.name}
+              </Text>
               <Text style={styles.subtitle}>
                 Temporary in-memory record · Cleared on End
               </Text>
@@ -76,6 +88,11 @@ export const TranscriptSheet: React.FC<TranscriptSheetProps> = ({
                 <View key={item.id || index} style={styles.transcriptCard}>
                   <View style={styles.cardMeta}>
                     <Text style={styles.cardTurnLabel}>Turn {index + 1}</Text>
+                    {item.personality && (
+                      <Text style={styles.cardPersonality}>
+                        {getPersonality(item.personality as any).name}
+                      </Text>
+                    )}
                     <Text style={styles.cardTime}>
                       {formatTime(item.timestamp)}
                     </Text>
@@ -102,7 +119,7 @@ export const TranscriptSheet: React.FC<TranscriptSheetProps> = ({
                   styles.clearButtonText,
                   transcript.length === 0 && styles.disabledButtonText,
                 ]}>
-                Clear session
+                Clear In-Memory Transcript
               </Text>
             </TouchableOpacity>
           </View>
@@ -122,23 +139,32 @@ const styles = StyleSheet.create({
     backgroundColor: companionColors.background,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
-    maxHeight: '80%',
-    minHeight: '40%',
+    maxHeight: '85%',
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     paddingHorizontal: 20,
     paddingTop: 16,
     paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: companionColors.border,
   },
+  headerTitleGroup: {
+    flex: 1,
+    marginRight: 12,
+  },
   title: {
     fontSize: 18,
     fontWeight: '700',
     color: companionColors.textPrimary,
+  },
+  activeConfigHeader: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: companionColors.primary,
+    marginTop: 2,
   },
   subtitle: {
     fontSize: 12,
@@ -147,11 +173,7 @@ const styles = StyleSheet.create({
   },
   closeButton: {
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    minHeight: 48,
-    minWidth: 48,
-    justifyContent: 'center',
-    alignItems: 'center',
+    paddingVertical: 6,
   },
   closeButtonText: {
     fontSize: 16,
@@ -159,19 +181,20 @@ const styles = StyleSheet.create({
     color: companionColors.primary,
   },
   scrollList: {
-    flex: 1,
+    paddingHorizontal: 16,
   },
   scrollContent: {
-    padding: 16,
+    paddingTop: 12,
+    paddingBottom: 24,
   },
   emptyContainer: {
-    paddingVertical: 40,
+    paddingVertical: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
   emptyText: {
     fontSize: 14,
-    color: companionColors.textMuted,
+    color: companionColors.textSecondary,
     textAlign: 'center',
     lineHeight: 20,
   },
@@ -186,43 +209,53 @@ const styles = StyleSheet.create({
   cardMeta: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
     marginBottom: 6,
   },
   cardTurnLabel: {
     fontSize: 12,
+    fontWeight: '700',
+    color: companionColors.textSecondary,
+  },
+  cardPersonality: {
+    fontSize: 11,
     fontWeight: '600',
     color: companionColors.primary,
+    backgroundColor: '#EDF5EF',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
   },
   cardTime: {
     fontSize: 11,
-    color: companionColors.textMuted,
+    color: companionColors.textSecondary,
   },
   cardText: {
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 14,
+    lineHeight: 20,
     color: companionColors.textPrimary,
   },
   footer: {
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: companionColors.border,
   },
   clearButton: {
-    height: 48,
+    backgroundColor: '#FFF0F0',
+    paddingVertical: 12,
     borderRadius: 10,
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(238, 129, 92, 0.12)',
   },
   clearButtonText: {
-    fontSize: 15,
+    color: '#D32F2F',
     fontWeight: '600',
-    color: companionColors.accentTerracotta,
+    fontSize: 14,
   },
   disabledButton: {
-    backgroundColor: 'transparent',
+    opacity: 0.4,
   },
   disabledButtonText: {
-    color: companionColors.textMuted,
+    color: companionColors.textSecondary,
   },
 });
