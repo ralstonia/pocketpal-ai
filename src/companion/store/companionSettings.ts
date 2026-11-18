@@ -43,6 +43,8 @@ export class CompanionSettingsStore {
   activeFocus: string = '';
 
   private isHydrated: boolean = false;
+  private hydrationPromise: Promise<void> | null = null;
+  private dirtyFields = new Set<string>();
 
   constructor() {
     makeAutoObservable(this);
@@ -55,6 +57,7 @@ export class CompanionSettingsStore {
   setPersonality(personality: CompanionPersonalityId) {
     if (['calm', 'curious', 'playful'].includes(personality)) {
       this.personality = personality;
+      this.dirtyFields.add('personality');
       this.persist();
     }
   }
@@ -62,22 +65,33 @@ export class CompanionSettingsStore {
   setSelectedModelId(modelId: CuratedModelId) {
     if (['standard', 'alternative'].includes(modelId)) {
       this.selectedModelId = modelId;
+      this.dirtyFields.add('selectedModelId');
       this.persist();
     }
   }
 
   setMuted(muted: boolean) {
     this.isMuted = muted;
+    this.dirtyFields.add('isMuted');
     this.persist();
   }
 
   setCooldownDuration(ms: number) {
-    this.cooldownDurationMs = ms;
-    this.persist();
+    if (
+      typeof ms === 'number' &&
+      Number.isFinite(ms) &&
+      ms >= 500 &&
+      ms <= 60000
+    ) {
+      this.cooldownDurationMs = Math.round(ms);
+      this.dirtyFields.add('cooldownDurationMs');
+      this.persist();
+    }
   }
 
   setTextOnlyFallback(val: boolean) {
     this.textOnlyFallback = val;
+    this.dirtyFields.add('textOnlyFallback');
     this.persist();
   }
 
@@ -133,6 +147,7 @@ export class CompanionSettingsStore {
     };
 
     this.savedPresets.push(preset);
+    this.dirtyFields.add('savedPresets');
     this.persist();
     return {success: true, preset};
   }
@@ -165,6 +180,7 @@ export class CompanionSettingsStore {
       name: trimmedName,
       text: text.trim(),
     };
+    this.dirtyFields.add('savedPresets');
     this.persist();
     return {success: true};
   }
@@ -176,6 +192,7 @@ export class CompanionSettingsStore {
     const initialLen = this.savedPresets.length;
     this.savedPresets = this.savedPresets.filter(p => p.id !== id);
     if (this.savedPresets.length !== initialLen) {
+      this.dirtyFields.add('savedPresets');
       this.persist();
       return true;
     }
@@ -196,68 +213,127 @@ export class CompanionSettingsStore {
 
   /**
    * Hydrates persisted settings from AsyncStorage with validation and schema checking.
-   * INVARIANT: Never starts camera or active sessions during hydration.
+   * INVARIANT: Idempotent joined hydration. Never starts camera or active sessions during hydration.
+   * INVARIANT: Never overwrites session focus or user edits made prior to hydration completion.
    */
-  async init(): Promise<void> {
+  init(): Promise<void> {
+    if (this.isHydrated) {
+      return Promise.resolve();
+    }
+    if (this.hydrationPromise) {
+      return this.hydrationPromise;
+    }
+
+    this.hydrationPromise = this.doInit().finally(() => {
+      this.hydrationPromise = null;
+    });
+    return this.hydrationPromise;
+  }
+
+  private async doInit(): Promise<void> {
     try {
       const raw = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
+          const version =
+            typeof parsed.version === 'number' &&
+            Number.isFinite(parsed.version)
+              ? parsed.version
+              : 1;
+
+          if (version > SETTINGS_SCHEMA_VERSION) {
+            console.info(
+              `[CompanionSettings] Future schema version (${version}) detected; parsing forward-compatible fields safely.`,
+            );
+          }
+
           runInAction(() => {
             // Validate personality
-            if (['calm', 'curious', 'playful'].includes(parsed.personality)) {
+            if (
+              !this.dirtyFields.has('personality') &&
+              ['calm', 'curious', 'playful'].includes(parsed.personality)
+            ) {
               this.personality = parsed.personality;
             }
 
             // Validate model
-            if (['standard', 'alternative'].includes(parsed.selectedModelId)) {
+            if (
+              !this.dirtyFields.has('selectedModelId') &&
+              ['standard', 'alternative'].includes(parsed.selectedModelId)
+            ) {
               this.selectedModelId = parsed.selectedModelId;
             }
 
             // Validate isMuted
-            if (typeof parsed.isMuted === 'boolean') {
+            if (
+              !this.dirtyFields.has('isMuted') &&
+              typeof parsed.isMuted === 'boolean'
+            ) {
               this.isMuted = parsed.isMuted;
             }
 
-            // Validate cooldown duration
-            if (
-              typeof parsed.cooldownDurationMs === 'number' &&
-              parsed.cooldownDurationMs > 0
-            ) {
-              this.cooldownDurationMs = parsed.cooldownDurationMs;
+            // Validate cooldown duration (finite, bounded 500ms to 60000ms)
+            if (!this.dirtyFields.has('cooldownDurationMs')) {
+              if (
+                typeof parsed.cooldownDurationMs === 'number' &&
+                Number.isFinite(parsed.cooldownDurationMs) &&
+                parsed.cooldownDurationMs >= 500 &&
+                parsed.cooldownDurationMs <= 60000
+              ) {
+                this.cooldownDurationMs = Math.round(parsed.cooldownDurationMs);
+              }
             }
 
             // Validate textOnlyFallback
-            if (typeof parsed.textOnlyFallback === 'boolean') {
+            if (
+              !this.dirtyFields.has('textOnlyFallback') &&
+              typeof parsed.textOnlyFallback === 'boolean'
+            ) {
               this.textOnlyFallback = parsed.textOnlyFallback;
             }
 
-            // Validate presets (max 5, valid fields)
-            if (Array.isArray(parsed.savedPresets)) {
-              const validPresets: FocusPreset[] = [];
-              for (const p of parsed.savedPresets) {
-                if (
-                  p &&
-                  typeof p.id === 'string' &&
-                  typeof p.name === 'string' &&
-                  p.name.trim().length > 0 &&
-                  typeof p.text === 'string' &&
-                  p.text.length <= MAX_FOCUS_LENGTH &&
-                  validPresets.length < MAX_PRESETS
-                ) {
-                  validPresets.push({
-                    id: p.id,
-                    name: p.name.trim(),
-                    text: p.text,
-                    createdAt:
-                      typeof p.createdAt === 'number'
-                        ? p.createdAt
-                        : Date.now(),
-                  });
+            // Validate presets or migrate from v1 schema
+            if (!this.dirtyFields.has('savedPresets')) {
+              if (version === 1 && typeof parsed.focusPreset === 'string') {
+                // V1 migration: single legacy focusPreset converted to saved preset
+                if (parsed.focusPreset.trim().length > 0) {
+                  this.savedPresets = [
+                    {
+                      id: `preset-v1-migrated`,
+                      name: 'Migrated Focus',
+                      text: parsed.focusPreset.trim(),
+                      createdAt: Date.now(),
+                    },
+                  ];
                 }
+              } else if (Array.isArray(parsed.savedPresets)) {
+                const validPresets: FocusPreset[] = [];
+                for (const p of parsed.savedPresets) {
+                  if (
+                    p &&
+                    typeof p.id === 'string' &&
+                    typeof p.name === 'string' &&
+                    p.name.trim().length > 0 &&
+                    p.name.trim().length <= 50 &&
+                    typeof p.text === 'string' &&
+                    p.text.length <= MAX_FOCUS_LENGTH &&
+                    validPresets.length < MAX_PRESETS
+                  ) {
+                    validPresets.push({
+                      id: p.id,
+                      name: p.name.trim(),
+                      text: p.text.trim(),
+                      createdAt:
+                        typeof p.createdAt === 'number' &&
+                        Number.isFinite(p.createdAt)
+                          ? p.createdAt
+                          : Date.now(),
+                    });
+                  }
+                }
+                this.savedPresets = validPresets;
               }
-              this.savedPresets = validPresets;
             }
           });
         }
@@ -269,8 +345,6 @@ export class CompanionSettingsStore {
       );
     } finally {
       runInAction(() => {
-        // Enforce session focus is always empty on initialization
-        this.activeFocus = '';
         this.isHydrated = true;
       });
     }

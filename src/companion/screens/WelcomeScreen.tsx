@@ -19,6 +19,7 @@ import {ttsStore} from '../../store/TTSStore';
 import {getEngine} from '../../services/tts';
 import {downloadManager} from '../../services/downloads';
 import {companionSettings} from '../store/companionSettings';
+import {checkAndRecordPairVerification} from '../models/modelVerification';
 import {
   getCuratedModel,
   getPalModelForCurated,
@@ -57,7 +58,27 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
     // Speech readiness: true if a verified offline voice is selected or text-only mode explicitly opted
     const isVoiceEligible = isEligibleCompanionVoice(ttsStore.currentVoice);
     const isVoiceReady = isVoiceEligible || companionSettings.textOnlyFallback;
-    const isReady = isVisionReady && isVoiceReady;
+    const isSettingsReady = companionSettings.isReady;
+    const isReady = isSettingsReady && isVisionReady && isVoiceReady;
+
+    // Verify downloaded model pair files on disk
+    useEffect(() => {
+      let isCancelled = false;
+      const verify = async () => {
+        try {
+          await checkAndRecordPairVerification(curatedEntry, modelStore.models);
+          if (isCancelled) return;
+        } catch (err) {
+          if (!isCancelled) {
+            console.warn('[WelcomeScreen] Model file verification error:', err);
+          }
+        }
+      };
+      verify();
+      return () => {
+        isCancelled = true;
+      };
+    }, [curatedEntry]);
 
     const isDownloadingModel =
       visionDownloadStatus.isDownloading ||
@@ -128,6 +149,14 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
     }, []);
 
     const handleStartPress = useCallback(async () => {
+      if (!companionSettings.isReady) {
+        Alert.alert(
+          'Settings Loading',
+          'Preferences and settings are currently loading. Please wait a moment.',
+        );
+        return;
+      }
+
       if (!isVisionReady) {
         Alert.alert(
           'Model Required',
@@ -260,7 +289,11 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
           <View style={styles.topHeader}>
             <Text style={styles.appBadge}>PREVIEW</Text>
             <TouchableOpacity
-              style={styles.settingsIconBtn}
+              style={[
+                styles.settingsIconBtn,
+                !companionSettings.isReady && styles.settingsBtnDisabled,
+              ]}
+              disabled={!companionSettings.isReady}
               onPress={() => setShowSettings(true)}
               accessibilityRole="button"
               accessibilityLabel="Open settings and privacy">
@@ -389,6 +422,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
           <View style={styles.actionSection}>
             <TouchableOpacity
               style={[styles.startBtn, !isReady && styles.startBtnDisabled]}
+              disabled={!isReady}
               onPress={handleStartPress}
               accessibilityRole="button"
               accessibilityLabel="Start companion session">
@@ -471,6 +505,9 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     borderColor: companionColors.border,
+  },
+  settingsBtnDisabled: {
+    opacity: 0.5,
   },
   settingsIconText: {
     fontSize: 13,

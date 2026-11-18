@@ -1,4 +1,4 @@
-import React from 'react';
+import React, {useEffect} from 'react';
 import {
   View,
   Text,
@@ -18,6 +18,10 @@ import {
   getModelPairDownloadStatus,
 } from '../models/curatedModels';
 import {modelStore} from '../../store/ModelStore';
+import {
+  checkAndRecordPairVerification,
+  modelVerificationRegistry,
+} from '../models/modelVerification';
 
 interface ModelSelectionSheetProps {
   visible: boolean;
@@ -39,11 +43,21 @@ export const ModelSelectionSheet: React.FC<ModelSelectionSheetProps> = observer(
   }) => {
     const storeModels = modelStore.models;
 
+    useEffect(() => {
+      if (!visible) return;
+      CURATED_MODELS.forEach(entry => {
+        checkAndRecordPairVerification(entry, storeModels).catch(() => {});
+      });
+    }, [visible, storeModels]);
+
     const renderModelCard = (entry: CuratedModelEntry) => {
       const isSelected = selectedModelId === entry.id;
       const downloadStatus = getModelPairDownloadStatus(entry, storeModels);
       const isReady = downloadStatus.isReady;
       const isDownloading = downloadStatus.isDownloading;
+      const verificationError = modelVerificationRegistry.getPairError(
+        entry.id,
+      );
 
       return (
         <View
@@ -119,6 +133,22 @@ export const ModelSelectionSheet: React.FC<ModelSelectionSheetProps> = observer(
                 <Text style={styles.downloadingText}>
                   Downloading pair ({downloadStatus.progressPercent}%)
                 </Text>
+              </View>
+            ) : verificationError ? (
+              <View style={styles.errorActionContainer}>
+                <Text style={styles.verificationErrorText}>
+                  Integrity error: {verificationError}
+                </Text>
+                <TouchableOpacity
+                  style={styles.downloadButton}
+                  onPress={() => onDownloadModel(entry.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Re-download ${entry.name}`}>
+                  <Text style={styles.downloadButtonText}>
+                    Re-download Pair (~
+                    {Math.round(entry.totalSizeBytes / 1024 / 1024)} MB)
+                  </Text>
+                </TouchableOpacity>
               </View>
             ) : (
               <TouchableOpacity
@@ -370,5 +400,15 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
     color: companionColors.primary,
+  },
+  errorActionContainer: {
+    gap: 8,
+  },
+  verificationErrorText: {
+    fontSize: 12,
+    color: '#D32F2F',
+    backgroundColor: '#FFEBEE',
+    padding: 8,
+    borderRadius: 6,
   },
 });

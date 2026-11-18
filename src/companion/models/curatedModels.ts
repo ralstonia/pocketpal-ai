@@ -6,10 +6,22 @@ import {
 
 export type CuratedModelId = 'standard' | 'alternative';
 
+export const STANDARD_REVISION = '72e986006ef53e37cdd3f6d4241c90b0f01df376';
+export const ALTERNATIVE_REVISION = 'ccd7aae53bcb1997355c2f094959e72b3642ce17';
+
+let verificationStatusChecker: ((id: CuratedModelId) => boolean) | null = null;
+
+export function registerVerificationStatusChecker(
+  checker: ((id: CuratedModelId) => boolean) | null,
+): void {
+  verificationStatusChecker = checker;
+}
+
 export interface CuratedModelFileMeta {
   filename: string;
   size: number;
   sha256: string;
+  revision: string;
   downloadUrl: string;
 }
 
@@ -18,6 +30,7 @@ export interface CuratedModelEntry {
   name: string;
   displayName: string;
   repo: string;
+  revision: string;
   baseModel: string;
   license: string;
   modelKey: string;
@@ -36,6 +49,7 @@ export const STANDARD_CURATED_MODEL: CuratedModelEntry = {
   name: 'SmolVLM-500M-Instruct (Q8_0)',
   displayName: 'Standard · SmolVLM-500M',
   repo: 'ggml-org/SmolVLM-500M-Instruct-GGUF',
+  revision: STANDARD_REVISION,
   baseModel: 'HuggingFaceTB/SmolVLM-500M-Instruct',
   license: 'apache-2.0',
   modelKey:
@@ -46,15 +60,15 @@ export const STANDARD_CURATED_MODEL: CuratedModelEntry = {
     filename: 'SmolVLM-500M-Instruct-Q8_0.gguf',
     size: 436806912,
     sha256: '9d4612de6a42214499e301494a3ecc2be0abdd9de44e663bda63f1152fad1bf4',
-    downloadUrl:
-      'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/SmolVLM-500M-Instruct-Q8_0.gguf',
+    revision: STANDARD_REVISION,
+    downloadUrl: `https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/${STANDARD_REVISION}/SmolVLM-500M-Instruct-Q8_0.gguf`,
   },
   projectorFile: {
     filename: 'mmproj-SmolVLM-500M-Instruct-Q8_0.gguf',
     size: 108783360,
     sha256: 'd1eb8b6b23979205fdf63703ed10f788131a3f812c7b1f72e0119d5d81295150',
-    downloadUrl:
-      'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/mmproj-SmolVLM-500M-Instruct-Q8_0.gguf',
+    revision: STANDARD_REVISION,
+    downloadUrl: `https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/${STANDARD_REVISION}/mmproj-SmolVLM-500M-Instruct-Q8_0.gguf`,
   },
   totalSizeBytes: 545590272,
   isDefault: true,
@@ -68,6 +82,7 @@ export const ALTERNATIVE_CURATED_MODEL: CuratedModelEntry = {
   name: 'SmolVLM2-500M-Video-Instruct (Q8_0)',
   displayName: 'Alternative · SmolVLM2-500M (Preview)',
   repo: 'ggml-org/SmolVLM2-500M-Video-Instruct-GGUF',
+  revision: ALTERNATIVE_REVISION,
   baseModel: 'HuggingFaceTB/SmolVLM2-500M-Video-Instruct',
   license: 'apache-2.0',
   modelKey:
@@ -78,15 +93,15 @@ export const ALTERNATIVE_CURATED_MODEL: CuratedModelEntry = {
     filename: 'SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
     size: 436808704,
     sha256: '6f67b8036b2469fcd71728702720c6b51aebd759b78137a8120733b4d66438bc',
-    downloadUrl:
-      'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+    revision: ALTERNATIVE_REVISION,
+    downloadUrl: `https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/${ALTERNATIVE_REVISION}/SmolVLM2-500M-Video-Instruct-Q8_0.gguf`,
   },
   projectorFile: {
     filename: 'mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
     size: 108785184,
     sha256: '921dc7e259f308e5b027111fa185efcbf33db13f6e35749ddf7f5cdb60ef520b',
-    downloadUrl:
-      'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+    revision: ALTERNATIVE_REVISION,
+    downloadUrl: `https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/${ALTERNATIVE_REVISION}/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf`,
   },
   totalSizeBytes: 545593888,
   isDefault: false,
@@ -117,8 +132,9 @@ export function getPalModelForCurated(id: CuratedModelId): Model {
 }
 
 /**
- * Checks whether both the vision model and its matching projector are fully downloaded.
- * Invariant: Never reports ready if either file is missing or still downloading.
+ * Checks whether both the vision model and its matching projector are fully downloaded
+ * and pass on-disk byte and checksum verification.
+ * Invariant: Never reports ready if either file is missing, downloading, or unverified.
  */
 export function isModelPairReady(
   entry: CuratedModelEntry,
@@ -126,7 +142,17 @@ export function isModelPairReady(
 ): boolean {
   const model = storeModels.find(m => m.id === entry.modelKey);
   const projector = storeModels.find(m => m.id === entry.projectorKey);
-  return Boolean(model?.isDownloaded && projector?.isDownloaded);
+  const isDownloaded = Boolean(model?.isDownloaded && projector?.isDownloaded);
+  if (!isDownloaded) {
+    return false;
+  }
+
+  // If a verification checker is registered, gate on it
+  if (verificationStatusChecker) {
+    return verificationStatusChecker(entry.id);
+  }
+
+  return true;
 }
 
 /**

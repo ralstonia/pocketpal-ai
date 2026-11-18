@@ -13,7 +13,7 @@ import {
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {observer} from 'mobx-react';
 import {companionColors} from '../theme/colors';
-import {companionSettings} from '../store/companionSettings';
+import {companionSettings, FocusPreset} from '../store/companionSettings';
 import {
   getAllPersonalities,
   CompanionPersonalityId,
@@ -57,6 +57,14 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = observer(
     const [isSavingPreset, setIsSavingPreset] = useState(false);
     const [presetNameInput, setPresetNameInput] = useState('');
     const [presetError, setPresetError] = useState<string | null>(null);
+
+    // Preset editing state
+    const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
+    const [editingPresetName, setEditingPresetName] = useState('');
+    const [editingPresetText, setEditingPresetText] = useState('');
+    const [editingPresetError, setEditingPresetError] = useState<string | null>(
+      null,
+    );
 
     const personalities = getAllPersonalities();
     const selectedModel = getCuratedModel(companionSettings.selectedModelId);
@@ -110,6 +118,38 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = observer(
       setIsSavingPreset(false);
       setPresetNameInput('');
       setPresetError(null);
+    };
+
+    const handleStartEditPreset = (preset: FocusPreset) => {
+      setIsSavingPreset(false);
+      setEditingPresetId(preset.id);
+      setEditingPresetName(preset.name);
+      setEditingPresetText(preset.text);
+      setEditingPresetError(null);
+    };
+
+    const handleCancelEditPreset = () => {
+      setEditingPresetId(null);
+      setEditingPresetName('');
+      setEditingPresetText('');
+      setEditingPresetError(null);
+    };
+
+    const handleConfirmEditPreset = () => {
+      if (!editingPresetId) return;
+      const res = companionSettings.updatePreset(
+        editingPresetId,
+        editingPresetName,
+        editingPresetText,
+      );
+      if (res.success) {
+        setEditingPresetId(null);
+        setEditingPresetName('');
+        setEditingPresetText('');
+        setEditingPresetError(null);
+      } else {
+        setEditingPresetError(res.error || 'Failed to update preset.');
+      }
     };
 
     const handleDeletePreset = (id: string, name: string) => {
@@ -331,6 +371,69 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = observer(
                       const isActive =
                         companionSettings.activeFocus.trim() ===
                         preset.text.trim();
+                      const isEditing = editingPresetId === preset.id;
+
+                      if (isEditing) {
+                        return (
+                          <View key={preset.id} style={styles.editPresetBox}>
+                            <Text style={styles.editPresetTitle}>
+                              Edit Preset
+                            </Text>
+                            <TextInput
+                              style={styles.presetNameInput}
+                              value={editingPresetName}
+                              onChangeText={setEditingPresetName}
+                              placeholder="Preset name"
+                              placeholderTextColor={
+                                companionColors.textSecondary
+                              }
+                              accessibilityLabel="Edit preset name input"
+                            />
+                            <TextInput
+                              style={styles.presetTextInput}
+                              value={editingPresetText}
+                              onChangeText={setEditingPresetText}
+                              placeholder="What should I pay attention to?"
+                              placeholderTextColor={
+                                companionColors.textSecondary
+                              }
+                              multiline={true}
+                              numberOfLines={2}
+                              maxLength={MAX_FOCUS_LENGTH + 10}
+                              accessibilityLabel="Edit preset focus text input"
+                            />
+                            <Text style={styles.editPresetCharCount}>
+                              {editingPresetText.length} / {MAX_FOCUS_LENGTH}
+                            </Text>
+                            {editingPresetError && (
+                              <Text style={styles.presetErrorText}>
+                                {editingPresetError}
+                              </Text>
+                            )}
+                            <View style={styles.presetActionRow}>
+                              <TouchableOpacity
+                                style={styles.presetCancelBtn}
+                                onPress={handleCancelEditPreset}
+                                accessibilityRole="button"
+                                accessibilityLabel="Cancel editing preset">
+                                <Text style={styles.presetCancelText}>
+                                  Cancel
+                                </Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                style={styles.presetSaveBtn}
+                                onPress={handleConfirmEditPreset}
+                                accessibilityRole="button"
+                                accessibilityLabel="Save preset changes">
+                                <Text style={styles.presetSaveText}>
+                                  Save Changes
+                                </Text>
+                              </TouchableOpacity>
+                            </View>
+                          </View>
+                        );
+                      }
+
                       return (
                         <View key={preset.id} style={styles.presetItemRow}>
                           <TouchableOpacity
@@ -351,15 +454,24 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = observer(
                               {preset.text}
                             </Text>
                           </TouchableOpacity>
-                          <TouchableOpacity
-                            style={styles.deletePresetBtn}
-                            onPress={() =>
-                              handleDeletePreset(preset.id, preset.name)
-                            }
-                            accessibilityRole="button"
-                            accessibilityLabel={`Delete preset ${preset.name}`}>
-                            <Text style={styles.deletePresetText}>✕</Text>
-                          </TouchableOpacity>
+                          <View style={styles.presetItemActions}>
+                            <TouchableOpacity
+                              style={styles.editPresetBtn}
+                              onPress={() => handleStartEditPreset(preset)}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Edit preset ${preset.name}`}>
+                              <Text style={styles.editPresetBtnText}>Edit</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={styles.deletePresetBtn}
+                              onPress={() =>
+                                handleDeletePreset(preset.id, preset.name)
+                              }
+                              accessibilityRole="button"
+                              accessibilityLabel={`Delete preset ${preset.name}`}>
+                              <Text style={styles.deletePresetText}>✕</Text>
+                            </TouchableOpacity>
+                          </View>
                         </View>
                       );
                     })}
@@ -766,6 +878,55 @@ const styles = StyleSheet.create({
   },
   presetItemText: {
     fontSize: 11,
+    color: companionColors.textSecondary,
+  },
+  editPresetBox: {
+    backgroundColor: '#FAFAF8',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: companionColors.primary,
+    padding: 12,
+    marginBottom: 8,
+  },
+  editPresetTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: companionColors.primary,
+    marginBottom: 6,
+  },
+  presetTextInput: {
+    backgroundColor: companionColors.surface,
+    borderWidth: 1,
+    borderColor: companionColors.border,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 12,
+    color: companionColors.textPrimary,
+    minHeight: 52,
+    textAlignVertical: 'top',
+    marginTop: 6,
+  },
+  editPresetCharCount: {
+    fontSize: 11,
+    color: companionColors.textSecondary,
+    textAlign: 'right',
+    marginTop: 2,
+  },
+  presetItemActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  editPresetBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 4,
+  },
+  editPresetBtnText: {
+    fontSize: 11,
+    fontWeight: '600',
     color: companionColors.textSecondary,
   },
   deletePresetBtn: {

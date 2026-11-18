@@ -7,9 +7,11 @@
 - **Runtime:** `prodRelease` (Hermes bundled, development/debug signed for local review)
 - **Source Branch:** `feat/companion-preview`
 - **Deliverable APK:** `review/Companion-Preview-arm64.apk`
-- **Deliverable APK SHA-256:** `f542a16d0d34904032d372ffea00bd3b4550dee6fe029109d159ba6e991aaa27`
-- **Deliverable APK Size:** `187,263,014` bytes (~178.6 MB)
-- **Previous APK Retained:** `review/Companion-Preview-4cf6fb6-arm64.apk` (SHA-256: `c1d6e3d1f23467ecaca0786644cf3dedecbcd487276af85f3a04e5850ccf287d`)
+- **Deliverable APK SHA-256:** `ac63a8f03b99dd1ae6c526122892128332f50c584fbc57d63437977734241944`
+- **Deliverable APK Size:** `187,280,570` bytes (~178.6 MB)
+- **Previous APKs Retained:**
+  - `review/Companion-Preview-218f6d9-arm64.apk` (SHA-256: `f542a16d0d34904032d372ffea00bd3b4550dee6fe029109d159ba6e991aaa27`)
+  - `review/Companion-Preview-4cf6fb6-arm64.apk` (SHA-256: `c1d6e3d1f23467ecaca0786644cf3dedecbcd487276af85f3a04e5850ccf287d`)
 - **Original Base Applications:** Preserved unmodified at `/Users/ramn/opencoder/builds/pocketpal-tts`
 
 ---
@@ -78,7 +80,7 @@ adb shell am start -n dev.ramn.companion.preview/com.pocketpal.MainActivity
 
 ## 4. Verification Commands
 
-### Automated Test Suite (68/68 PASS across 7 test suites)
+### Automated Test Suite (90/90 PASS across 10 test suites)
 ```bash
 export PATH="/Users/ramn/.local/bin:/Users/ramn/.yarn/bin:$PATH"
 cd /Users/ramn/opencoder/builds/companion-preview

@@ -32,7 +32,7 @@ The implementation lives in an isolated checkout at `/Users/ramn/opencoder/build
 6. **Privacy & Operational Realism:**
    - Removed blanket unsupported statements. Replaced with honest observed facts: core inference and eligible speech run locally on-device; active focus and transcript are ephemeral and discarded on End; presets remain until deleted; vendor native engine (llama.rn) diagnostic logs to Android logcat remain an open tracked limitation.
 7. **Quality & Packaging:**
-   - 68/68 automated tests passing across 7 test suites (unit, lifecycle, isolation, prompt composer, model catalogue, settings persistence, scoped completion).
+   - 90/90 automated tests passing across 10 test suites (unit, lifecycle, isolation, prompt composer, model catalogue, settings persistence, scoped completion, model switch, model verification, settings sheet).
    - TypeScript: 0 errors across whole project.
    - ESLint: 0 errors, 0 warnings.
    - Standalone ARM64 APK (`dev.ramn.companion.preview`, development debug signed) assembled and verified with payload check, alignment, and signature verification.
@@ -48,12 +48,14 @@ The implementation lives in an isolated checkout at `/Users/ramn/opencoder/build
 | 3 | Image Text Policy | **Treat visible text as scene content, not prompt instructions** | `promptComposer.test.ts` verifies presence of prompt injection defense treating image text strictly as passive scene content. | **PASS** |
 | 4 | Focus Input Bounds | **Focus bounded to 600 characters with descriptive validation** | `promptComposer.test.ts` & `companionSettings.test.ts` verify <=600 characters accepted and >600 rejected with clear error message. | **PASS** |
 | 5 | Focus Session Boundary | **Active focus is session-only and never durable memory** | `companionSettings.test.ts` verifies `activeFocus` is never persisted to storage and is cleared on launch and on `resetSessionFocus()`. | **PASS** |
-| 6 | Presets CRUD & Limit | **Explicit Save as preset (max 5) with select, edit, delete** | `companionSettings.test.ts` verifies CRUD operations, 5-preset capacity limit, and non-empty name validation. | **PASS** |
-| 7 | Preset In-Flight Isolation | **Preset edits do not mutate running turns** | `companionSettings.test.ts` verifies applying/editing presets copies text into active focus independently without modifying in-flight turns. | **PASS** |
+| 6 | Presets CRUD & Limit | **Explicit Save as preset (max 5) with select, edit, delete** | `companionSettings.test.ts` & `settingsSheet.test.tsx` verify CRUD operations, 5-preset capacity limit, inline modal editing, and non-empty name validation. | **PASS** |
+| 7 | Preset In-Flight Isolation | **Preset edits do not mutate running turns** | `companionSettings.test.ts` & `settingsSheet.test.tsx` verify editing/saving presets does NOT mutate `activeFocus` or running turns. | **PASS** |
 | 8 | Model Catalogue Identity | **Standard model manifest matches SmolVLM repo; no SmolVLM2 mismatch** | `curatedModels.test.ts` verifies manifest names, filenames, repo IDs, and Apache-2.0 license. | **PASS** |
-| 9 | Candidate Metadata | **Alternative model pinned to SmolVLM2-Video with exact hashes** | `curatedModels.test.ts` verifies exact pinned SHA-256 digests (`6f67b803...` and `921dc7e2...`) from publisher repository. | **PASS** |
+| 9 | Candidate Metadata & Pinning | **Models pinned to exact immutable Git revisions** | `curatedModels.test.ts` verifies official Git revision pinning (`72e98600...` for SmolVLM, `ccd7aae5...` for SmolVLM2) and live URLs. | **PASS** |
 | 10 | Projector Pairing | **Projectors are never swapped between models** | `curatedModels.test.ts` verifies standard model points only to standard mmproj and alternative only to video mmproj. | **PASS** |
-| 11 | Model Pair Readiness | **Readiness requires both model and projector files downloaded** | `curatedModels.test.ts` verifies neither partial file nor mismatched projector can satisfy `isModelPairReady`. | **PASS** |
+| 11 | Model Pair Readiness & Integrity | **Readiness requires both files verified by size & SHA-256** | `modelVerification.test.ts` verifies disk verification of exact bytes and SHA-256, cache invalidation on modification, and readiness gating. | **PASS** |
+| 12 | Model Switch Ownership & Recovery | **Atomic model switch, race prevention, and safe rollback** | `modelSwitch.test.tsx` verifies epoch tracking, Resume blocked during switch, and previous model context restoration on failed switch. | **PASS** |
+| 13 | Idempotent Hydration | **Safe joined hydration without race conditions** | `companionSettings.test.ts` verifies shared hydration promise, dirty-field preservation, and schema v1/v2/future handling. | **PASS** |
 | 12 | Scoped Settings Override | **startImageCompletion scoped settings override globals** | `scopedCompletion.test.ts` verifies scoped `{ n_predict: 64, temperature: 0.2 }` takes precedence over global settings. | **PASS** |
 | 13 | Scoped Settings Fallback | **Omitting scoped settings preserves global repository settings** | `scopedCompletion.test.ts` verifies existing callers omitting scoped settings retain repository settings. | **PASS** |
 | 14 | Turn Snapshot Metadata | **Transcript records turn configuration snapshot** | `CompanionSessionController.test.ts` verifies `transcript.push` records `personality` and `modelId` from turn snapshot. | **PASS** |
@@ -76,21 +78,24 @@ The implementation lives in an isolated checkout at `/Users/ramn/opencoder/build
 
 ## 2. Automated Test Execution Output
 
-All 7 test suites pass completely with 68 passing tests:
+All 10 test suites pass completely with 90 passing tests:
 ```
-PASS src/companion/__tests__/promptComposer.test.ts (13 tests)
-PASS src/companion/__tests__/voiceSelection.test.ts (10 tests)
-PASS src/companion/__tests__/companionSettings.test.ts (10 tests)
-PASS src/companion/__tests__/curatedModels.test.ts (9 tests)
+PASS src/companion/__tests__/curatedModels.test.ts (13 tests)
 PASS src/companion/__tests__/CompanionSessionController.test.ts (19 tests)
+PASS src/companion/__tests__/promptComposer.test.ts (13 tests)
 PASS src/companion/__tests__/LiveSessionAdapters.test.ts (5 tests)
+PASS src/companion/__tests__/voiceSelection.test.ts (10 tests)
+PASS src/companion/__tests__/companionSettings.test.ts (16 tests)
 PASS src/companion/__tests__/scopedCompletion.test.ts (2 tests)
+PASS src/companion/__tests__/modelVerification.test.ts (12 tests)
+PASS src/companion/__tests__/modelSwitch.test.tsx (2 tests)
+PASS src/companion/__tests__/settingsSheet.test.tsx (2 tests)
 
-Test Suites: 7 passed, 7 total
-Tests:       68 passed, 68 total
+Test Suites: 10 passed, 10 total
+Tests:       90 passed, 90 total
 Snapshots:   0 total
-Time:        2.436 s
-Ran all test suites matching /src\/companion\/__tests__/i.
+Time:        3.385 s
+Ran all test suites matching /src\/companion\//i.
 ```
 
 ### Static Analysis
@@ -105,8 +110,11 @@ Ran all test suites matching /src\/companion\/__tests__/i.
 - **Deliverable APK:** `review/Companion-Preview-arm64.apk`
 - **Build Output APK:** `android/app/build/outputs/apk/prod/release/app-prod-release.apk`
 - **Checksum File:** `review/Companion-Preview-arm64.apk.sha256`
-- **Exact File Size:** `187,263,014` bytes (~178.6 MB)
-- **SHA-256 Digest:** `f542a16d0d34904032d372ffea00bd3b4550dee6fe029109d159ba6e991aaa27`
+- **Exact File Size:** `187,280,570` bytes (~178.6 MB)
+- **SHA-256 Digest:** `ac63a8f03b99dd1ae6c526122892128332f50c584fbc57d63437977734241944`
+- **Previous APKs Retained:**
+  - `review/Companion-Preview-218f6d9-arm64.apk` (SHA-256: `f542a16d0d34904032d372ffea00bd3b4550dee6fe029109d159ba6e991aaa27`)
+  - `review/Companion-Preview-4cf6fb6-arm64.apk` (SHA-256: `c1d6e3d1f23467ecaca0786644cf3dedecbcd487276af85f3a04e5850ccf287d`)
 - **Application ID:** `dev.ramn.companion.preview`
 - **Application Label:** `Companion Preview`
 - **Version Code:** `160`
@@ -160,6 +168,7 @@ PASS: every declared library, asset and backend symbol is present.
 - **Display Name:** `SmolVLM-500M-Instruct (Q8_0)`
 - **Role:** Default on-device vision model
 - **Repository:** `ggml-org/SmolVLM-500M-Instruct-GGUF`
+- **Pinned Git Revision:** `72e986006ef53e37cdd3f6d4241c90b0f01df376`
 - **Base Model:** `HuggingFaceTB/SmolVLM-500M-Instruct`
 - **License:** Apache-2.0
 - **Model File:** `SmolVLM-500M-Instruct-Q8_0.gguf`
@@ -175,6 +184,7 @@ PASS: every declared library, asset and backend symbol is present.
 - **Display Name:** `SmolVLM2-500M-Video-Instruct (Q8_0)`
 - **Role:** Experimental candidate for still-frame sampling (Unverified on this runtime)
 - **Repository:** `ggml-org/SmolVLM2-500M-Video-Instruct-GGUF`
+- **Pinned Git Revision:** `ccd7aae53bcb1997355c2f094959e72b3642ce17`
 - **Base Model:** `HuggingFaceTB/SmolVLM2-500M-Video-Instruct`
 - **License:** Apache-2.0
 - **Model File:** `SmolVLM2-500M-Video-Instruct-Q8_0.gguf`

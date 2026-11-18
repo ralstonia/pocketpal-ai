@@ -14,17 +14,17 @@ const LOOKIE_HF_MODEL = {
   siblings: [
     {
       rfilename: 'SmolVLM-500M-Instruct-Q8_0.gguf',
-      url: 'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/SmolVLM-500M-Instruct-Q8_0.gguf',
+      url: 'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/72e986006ef53e37cdd3f6d4241c90b0f01df376/SmolVLM-500M-Instruct-Q8_0.gguf',
       size: 436806912,
     },
     {
       rfilename: 'mmproj-SmolVLM-500M-Instruct-Q8_0.gguf',
-      url: 'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/mmproj-SmolVLM-500M-Instruct-Q8_0.gguf',
+      url: 'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/72e986006ef53e37cdd3f6d4241c90b0f01df376/mmproj-SmolVLM-500M-Instruct-Q8_0.gguf',
       size: 108783360,
     },
     {
       rfilename: 'mmproj-SmolVLM-500M-Instruct-f16.gguf',
-      url: 'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/mmproj-SmolVLM-500M-Instruct-f16.gguf',
+      url: 'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/72e986006ef53e37cdd3f6d4241c90b0f01df376/mmproj-SmolVLM-500M-Instruct-f16.gguf',
       size: 199468800,
     },
   ],
@@ -45,7 +45,7 @@ export const LOOKIE_DEFAULT_MODEL: Model = {
   params: 409252800,
   isDownloaded: false,
   downloadUrl:
-    'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/SmolVLM-500M-Instruct-Q8_0.gguf',
+    'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/72e986006ef53e37cdd3f6d4241c90b0f01df376/SmolVLM-500M-Instruct-Q8_0.gguf',
   hfUrl: 'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF',
   progress: 0,
   filename: 'SmolVLM-500M-Instruct-Q8_0.gguf',
@@ -69,7 +69,7 @@ export const LOOKIE_DEFAULT_MODEL: Model = {
   hfModel: LOOKIE_HF_MODEL,
   hfModelFile: {
     rfilename: 'SmolVLM-500M-Instruct-Q8_0.gguf',
-    url: 'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/SmolVLM-500M-Instruct-Q8_0.gguf',
+    url: 'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/72e986006ef53e37cdd3f6d4241c90b0f01df376/SmolVLM-500M-Instruct-Q8_0.gguf',
     size: 436806912,
     canFitInStorage: true,
   },
@@ -89,12 +89,12 @@ export const LOOKIE_ALTERNATIVE_HF_MODEL = {
   siblings: [
     {
       rfilename: 'SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
-      url: 'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+      url: 'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/ccd7aae53bcb1997355c2f094959e72b3642ce17/SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
       size: 436808704,
     },
     {
       rfilename: 'mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
-      url: 'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+      url: 'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/ccd7aae53bcb1997355c2f094959e72b3642ce17/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
       size: 108785184,
     },
   ],
@@ -112,7 +112,7 @@ export const LOOKIE_ALTERNATIVE_MODEL: Model = {
   params: 409252800,
   isDownloaded: false,
   downloadUrl:
-    'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+    'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/ccd7aae53bcb1997355c2f094959e72b3642ce17/SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
   hfUrl: 'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF',
   progress: 0,
   filename: 'SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
@@ -136,7 +136,7 @@ export const LOOKIE_ALTERNATIVE_MODEL: Model = {
   hfModel: LOOKIE_ALTERNATIVE_HF_MODEL,
   hfModelFile: {
     rfilename: 'SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
-    url: 'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
+    url: 'https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/ccd7aae53bcb1997355c2f094959e72b3642ce17/SmolVLM2-500M-Video-Instruct-Q8_0.gguf',
     size: 436808704,
     canFitInStorage: true,
   },

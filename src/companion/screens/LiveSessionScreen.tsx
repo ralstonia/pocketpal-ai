@@ -25,7 +25,15 @@ import {
 } from '../adapters/LiveSessionAdapters';
 import {modelStore} from '../../store/ModelStore';
 import {companionSettings} from '../store/companionSettings';
-import {CuratedModelId, getPalModelForCurated} from '../models/curatedModels';
+import {
+  CuratedModelId,
+  getPalModelForCurated,
+  getCuratedModel,
+} from '../models/curatedModels';
+import {
+  checkAndRecordPairVerification,
+  modelVerificationRegistry,
+} from '../models/modelVerification';
 
 interface LiveSessionScreenProps {
   onEndSession: () => void;
@@ -50,6 +58,17 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
     const currentAppState = useRef<AppStateStatus>(
       (AppState.currentState ?? 'active') as AppStateStatus,
     );
+    const isMountedRef = useRef<boolean>(true);
+    const modelOpEpochRef = useRef<number>(0);
+
+    // Lifecycle tracking
+    useEffect(() => {
+      isMountedRef.current = true;
+      return () => {
+        isMountedRef.current = false;
+        modelOpEpochRef.current += 1;
+      };
+    }, []);
 
     // Prefer back-facing camera for pointing at physical environment
     const device = useCameraDevice('back');
@@ -102,6 +121,7 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
     // Initialize model context for currently selected model
     useEffect(() => {
       let isCancelled = false;
+      const opEpoch = ++modelOpEpochRef.current;
 
       const initModel = async () => {
         try {
@@ -120,12 +140,50 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
             projPath = await modelStore.getModelFullPath(projectionModel);
           }
 
-          if (isCancelled) return;
+          if (
+            isCancelled ||
+            !isMountedRef.current ||
+            opEpoch !== modelOpEpochRef.current
+          ) {
+            return;
+          }
+
+          // Gate native load on on-disk file integrity verification
+          const hasStoreModel = modelStore.models.some(
+            m => m.id === targetModel.id,
+          );
+          if (hasStoreModel) {
+            const curated = getCuratedModel(companionSettings.selectedModelId);
+            const isVerified = await checkAndRecordPairVerification(
+              curated,
+              modelStore.models,
+            );
+            if (!isVerified) {
+              const errText =
+                modelVerificationRegistry.getPairError(curated.id) ||
+                'Model files failed integrity verification';
+              throw new Error(errText);
+            }
+          }
+
+          if (
+            isCancelled ||
+            !isMountedRef.current ||
+            opEpoch !== modelOpEpochRef.current
+          ) {
+            return;
+          }
 
           // Initialize context with vision model and projection model
           await modelStore.initContext(targetModel, projPath);
 
-          if (isCancelled) return;
+          if (
+            isCancelled ||
+            !isMountedRef.current ||
+            opEpoch !== modelOpEpochRef.current
+          ) {
+            return;
+          }
           setIsModelReady(true);
 
           // Gate startup on foreground state
@@ -135,7 +193,11 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
           controller.startSession({startPaused});
         } catch (err: any) {
           console.error('[LiveSessionScreen] Model init failed:', err);
-          if (!isCancelled) {
+          if (
+            !isCancelled &&
+            isMountedRef.current &&
+            opEpoch === modelOpEpochRef.current
+          ) {
             setInitError(err?.message || 'Failed to initialize vision model');
           }
         }
@@ -158,6 +220,7 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
     }, [controller]);
 
     const handleEnd = useCallback(async () => {
+      modelOpEpochRef.current += 1;
       await controller.endSession();
       // Invariant: Session-only active focus is cleared on End
       companionSettings.resetSessionFocus();
@@ -165,12 +228,16 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
     }, [controller, onEndSession]);
 
     const handleTogglePause = useCallback(() => {
+      // Invariant: Cannot resume while a model switch or init is pending
+      if (isSwitchingModel || !isModelReady) {
+        return;
+      }
       if (controller.isPaused) {
         controller.resume();
       } else {
         controller.pause();
       }
-    }, [controller]);
+    }, [controller, isSwitchingModel, isModelReady]);
 
     // Sheet opening actions pause capture, generation and audio per brief
     const handleOpenSettings = useCallback(async () => {
@@ -191,7 +258,15 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
     // Model switching requires paused session and leaves session paused
     const handleSwitchModel = useCallback(
       async (newModelId: CuratedModelId) => {
-        if (newModelId === companionSettings.selectedModelId) return;
+        if (
+          isSwitchingModel ||
+          newModelId === companionSettings.selectedModelId
+        ) {
+          return;
+        }
+
+        const previousModelId = companionSettings.selectedModelId;
+        const opEpoch = ++modelOpEpochRef.current;
 
         await controller.pause();
         setIsSwitchingModel(true);
@@ -208,24 +283,116 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
             projPath = await modelStore.getModelFullPath(projectionModel);
           }
 
+          if (!isMountedRef.current || opEpoch !== modelOpEpochRef.current) {
+            return;
+          }
+
+          // Gate native load on on-disk file integrity verification
+          const hasStoreModel = modelStore.models.some(
+            m => m.id === palModel.id,
+          );
+          if (hasStoreModel) {
+            const curated = getCuratedModel(newModelId);
+            const isVerified = await checkAndRecordPairVerification(
+              curated,
+              modelStore.models,
+            );
+            if (!isVerified) {
+              const errText =
+                modelVerificationRegistry.getPairError(curated.id) ||
+                'Model files failed integrity verification';
+              throw new Error(errText);
+            }
+          }
+
+          if (!isMountedRef.current || opEpoch !== modelOpEpochRef.current) {
+            return;
+          }
+
           // Context init safely releases old context and loads new context
-          await modelStore.initContext(palModel, projPath);
+          const ctx = await modelStore.initContext(palModel, projPath);
+
+          if (!isMountedRef.current || opEpoch !== modelOpEpochRef.current) {
+            return;
+          }
+
+          // Check multimodal readiness
+          const isMultimodalReady =
+            ctx != null &&
+            (modelStore.isMultimodalActive !== undefined
+              ? modelStore.isMultimodalActive
+              : true);
+
+          if (!isMultimodalReady) {
+            throw new Error(
+              'Multimodal projection failed to initialize for ' + palModel.name,
+            );
+          }
 
           companionSettings.setSelectedModelId(newModelId);
+          setIsModelReady(true);
           setShowModelSheet(false);
         } catch (switchErr: any) {
           console.warn('[LiveSessionScreen] Model switch failed:', switchErr);
-          Alert.alert(
-            'Model Switch Failed',
-            switchErr?.message ||
-              'Failed to load selected model. Retaining current model.',
-          );
+
+          if (!isMountedRef.current || opEpoch !== modelOpEpochRef.current) {
+            return;
+          }
+
+          // Attempt to restore previous working model pair
+          try {
+            const prevPalModel = getPalModelForCurated(previousModelId);
+            const prevProjModelId = prevPalModel.defaultProjectionModel;
+            const prevProjModel = modelStore.models.find(
+              m => m.id === prevProjModelId,
+            );
+
+            let prevProjPath: string | undefined;
+            if (prevProjModel) {
+              prevProjPath = await modelStore.getModelFullPath(prevProjModel);
+            }
+
+            await modelStore.initContext(prevPalModel, prevProjPath);
+
+            if (!isMountedRef.current || opEpoch !== modelOpEpochRef.current) {
+              return;
+            }
+
+            setIsModelReady(true);
+            const modelLabel =
+              typeof getCuratedModel === 'function'
+                ? getCuratedModel(previousModelId)?.displayName ||
+                  previousModelId
+                : previousModelId;
+            Alert.alert(
+              'Model Switch Failed',
+              `${switchErr?.message || 'Failed to switch model.'} Restored ${modelLabel}. Session remains paused.`,
+            );
+          } catch (recoveryErr: any) {
+            console.error(
+              '[LiveSessionScreen] Model recovery also failed:',
+              recoveryErr,
+            );
+            if (!isMountedRef.current || opEpoch !== modelOpEpochRef.current) {
+              return;
+            }
+            setIsModelReady(false);
+            setInitError(
+              'Model switch and recovery failed. Please reinitialize the vision model.',
+            );
+            Alert.alert(
+              'Model Recovery Failed',
+              'Failed to switch model and could not restore the previous working model.',
+            );
+          }
         } finally {
-          setIsSwitchingModel(false);
+          if (isMountedRef.current && opEpoch === modelOpEpochRef.current) {
+            setIsSwitchingModel(false);
+          }
           // Invariant: Model switch leaves session in PAUSED state
         }
       },
-      [controller],
+      [controller, isSwitchingModel],
     );
 
     const handleDownloadModel = useCallback(async (modelId: CuratedModelId) => {
@@ -248,6 +415,9 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
 
     // Status pill text
     const getStatusText = () => {
+      if (isSwitchingModel) {
+        return 'Switching model...';
+      }
       if (controller.errorMessage) {
         return controller.errorMessage;
       }
@@ -403,14 +573,21 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
               style={[
                 styles.primaryControlBtn,
                 controller.isPaused && styles.primaryControlBtnPaused,
+                (isSwitchingModel || !isModelReady) &&
+                  styles.controlBtnDisabled,
               ]}
+              disabled={isSwitchingModel || !isModelReady}
               onPress={handleTogglePause}
               accessibilityRole="button"
               accessibilityLabel={
                 controller.isPaused ? 'Resume session' : 'Pause session'
               }>
               <Text style={styles.primaryControlBtnText}>
-                {controller.isPaused ? 'Resume' : 'Pause'}
+                {isSwitchingModel
+                  ? 'Switching...'
+                  : controller.isPaused
+                    ? 'Resume'
+                    : 'Pause'}
               </Text>
             </TouchableOpacity>
 
@@ -617,6 +794,9 @@ const styles = StyleSheet.create({
     color: companionColors.surface,
     fontSize: 14,
     fontWeight: '600',
+  },
+  controlBtnDisabled: {
+    opacity: 0.5,
   },
   primaryControlBtn: {
     paddingVertical: 14,
