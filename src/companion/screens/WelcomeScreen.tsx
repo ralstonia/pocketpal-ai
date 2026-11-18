@@ -58,6 +58,12 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
     // Speech readiness: true if a verified offline voice is selected or text-only mode explicitly opted
     const isVoiceEligible = isEligibleCompanionVoice(ttsStore.currentVoice);
     const isVoiceReady = isVoiceEligible || companionSettings.textOnlyFallback;
+    const hasDownloadedPair = Boolean(
+      modelStore.models.find(m => m.id === curatedEntry.modelKey)
+        ?.isDownloaded &&
+        modelStore.models.find(m => m.id === curatedEntry.projectorKey)
+          ?.isDownloaded,
+    );
     const isSettingsReady = companionSettings.isReady;
     const isReady = isSettingsReady && isVisionReady && isVoiceReady;
 
@@ -78,7 +84,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = observer(
       return () => {
         isCancelled = true;
       };
-    }, [curatedEntry]);
+    }, [curatedEntry, hasDownloadedPair, isSettingsReady]);
 
     const isDownloadingModel =
       visionDownloadStatus.isDownloading ||

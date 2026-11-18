@@ -497,7 +497,12 @@ export const LiveSessionScreen: React.FC<LiveSessionScreenProps> = observer(
 
             {/* Status Pill */}
             <View style={styles.statusPill}>
-              <Text style={styles.statusPillText}>{getStatusText()}</Text>
+              <Text
+                numberOfLines={2}
+                ellipsizeMode="tail"
+                style={styles.statusPillText}>
+                {getStatusText()}
+              </Text>
             </View>
 
             {/* Mute and Settings Controls */}
@@ -690,12 +695,16 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   eyeContainer: {
+    flexShrink: 0,
     width: 44,
     height: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },
   statusPill: {
+    flexShrink: 1,
+    minWidth: 0,
+    marginHorizontal: 8,
     backgroundColor: 'rgba(37, 55, 46, 0.85)',
     paddingVertical: 6,
     paddingHorizontal: 16,
@@ -710,6 +719,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
   },
   topRightControls: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
   },

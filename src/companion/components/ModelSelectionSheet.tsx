@@ -42,13 +42,22 @@ export const ModelSelectionSheet: React.FC<ModelSelectionSheetProps> = observer(
     onClose,
   }) => {
     const storeModels = modelStore.models;
+    const pairDownloadState = CURATED_MODELS.map(entry =>
+      [
+        entry.id,
+        Boolean(storeModels.find(m => m.id === entry.modelKey)?.isDownloaded),
+        Boolean(
+          storeModels.find(m => m.id === entry.projectorKey)?.isDownloaded,
+        ),
+      ].join(':'),
+    ).join('|');
 
     useEffect(() => {
       if (!visible) return;
       CURATED_MODELS.forEach(entry => {
         checkAndRecordPairVerification(entry, storeModels).catch(() => {});
       });
-    }, [visible, storeModels]);
+    }, [visible, storeModels, pairDownloadState]);
 
     const renderModelCard = (entry: CuratedModelEntry) => {
       const isSelected = selectedModelId === entry.id;

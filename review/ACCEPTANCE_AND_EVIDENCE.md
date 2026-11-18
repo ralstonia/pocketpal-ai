@@ -32,7 +32,7 @@ The implementation lives in an isolated checkout at `/Users/ramn/opencoder/build
 6. **Privacy & Operational Realism:**
    - Removed blanket unsupported statements. Replaced with honest observed facts: core inference and eligible speech run locally on-device; active focus and transcript are ephemeral and discarded on End; presets remain until deleted; vendor native engine (llama.rn) diagnostic logs to Android logcat remain an open tracked limitation.
 7. **Quality & Packaging:**
-   - 90/90 automated tests passing across 10 test suites (unit, lifecycle, isolation, prompt composer, model catalogue, settings persistence, scoped completion, model switch, model verification, settings sheet).
+   - 92/92 automated tests passing across 11 test suites (unit, lifecycle, isolation, prompt composer, model catalogue, settings persistence, scoped completion, model switch, model verification, settings sheet).
    - TypeScript: 0 errors across whole project.
    - ESLint: 0 errors, 0 warnings.
    - Standalone ARM64 APK (`dev.ramn.companion.preview`, development debug signed) assembled and verified with payload check, alignment, and signature verification.
@@ -78,7 +78,7 @@ The implementation lives in an isolated checkout at `/Users/ramn/opencoder/build
 
 ## 2. Automated Test Execution Output
 
-All 10 test suites pass completely with 90 passing tests:
+All 11 test suites pass completely with 92 passing tests:
 ```
 PASS src/companion/__tests__/curatedModels.test.ts (13 tests)
 PASS src/companion/__tests__/CompanionSessionController.test.ts (19 tests)
@@ -91,8 +91,8 @@ PASS src/companion/__tests__/modelVerification.test.ts (12 tests)
 PASS src/companion/__tests__/modelSwitch.test.tsx (2 tests)
 PASS src/companion/__tests__/settingsSheet.test.tsx (2 tests)
 
-Test Suites: 10 passed, 10 total
-Tests:       90 passed, 90 total
+Test Suites: 11 passed, 11 total
+Tests:       92 passed, 92 total
 Snapshots:   0 total
 Time:        3.385 s
 Ran all test suites matching /src\/companion\//i.
@@ -110,8 +110,8 @@ Ran all test suites matching /src\/companion\//i.
 - **Deliverable APK:** `review/Companion-Preview-arm64.apk`
 - **Build Output APK:** `android/app/build/outputs/apk/prod/release/app-prod-release.apk`
 - **Checksum File:** `review/Companion-Preview-arm64.apk.sha256`
-- **Exact File Size:** `187,280,570` bytes (~178.6 MB)
-- **SHA-256 Digest:** `ac63a8f03b99dd1ae6c526122892128332f50c584fbc57d63437977734241944`
+- **Exact File Size:** `187,281,066` bytes (~178.6 MB)
+- **SHA-256 Digest:** `a0e08fe844b9000b5abeda892d3daf6cad0f89c1831ffbae331a39730c6c9b04`
 - **Previous APKs Retained:**
   - `review/Companion-Preview-218f6d9-arm64.apk` (SHA-256: `f542a16d0d34904032d372ffea00bd3b4550dee6fe029109d159ba6e991aaa27`)
   - `review/Companion-Preview-4cf6fb6-arm64.apk` (SHA-256: `c1d6e3d1f23467ecaca0786644cf3dedecbcd487276af85f3a04e5850ccf287d`)
@@ -205,7 +205,7 @@ Per the build brief requirements:
 > *"Where the phone is unavailable, produce the APK and exact pending checklist; do not mark device acceptance complete."*
 
 ### Automated & Build Qualification: **COMPLETE (100% PASS)**
-- Automated Jest test suites: 68/68 PASS
+- Automated Jest test suites: 92/92 PASS
 - TypeScript: 0 errors
 - ESLint: 0 errors, 0 warnings
 - Payload, signature, and zipalign: PASS
@@ -239,3 +239,16 @@ The following bounded device verification runs once the physical device is conne
    - Open Settings or Transcript during active camera observation: verify capture and audio pause immediately.
    - Dismiss sheet: verify camera does NOT auto-resume; explicit Resume button is displayed.
    - Check UI controls against Samsung three-button navigation bar and large system font settings.
+
+
+## Codex device follow-up — 18 November 2026
+
+Independent review accepted the90-test implementation changes, then hardware testing found a startup verification timing bug: previously downloaded files remained unavailable until opening the model sheet. The same missing reactive dependency affected completed downloads. Two production-screen regressions reproduced it; Welcome now rechecks when pair download/settings readiness changes, and the model sheet reacts to in-place pair-download changes. All92 tests, TypeScript and focused lint pass.
+
+An observed long timeout message pushed Settings partly offscreen. The live status pill now shrinks within the toolbar and limits text to two lines while preserving button space. Both local UI fixes assembled successfully; final APK signature, declared payload and16KB alignment pass. The previous52ea9b7 APK is retained locally.
+
+Observed on SM-N986B: old model/Zoey assets survived updates; startup readiness now completes automatically without opening a sheet. Curious selection and focus entry worked; a temporary preset was saved, edited without mutating active focus, persisted across update, applied, deleted, and End cleared session focus. Standard and Alternative both loaded and produced camera descriptions; model switching stayed paused until explicit Resume. User confirmed audible speech but similar-feeling personalities. Sample outputs misidentified objects and one inference exceeded the30s timeout. This is functional smoke evidence, not a controlled quality/latency benchmark or successful personality differentiation. Scene framing changed, so no model ranking is supported.
+
+Final install hash matches current APK; Standard/Calm restored, no test preset remains, app left at ready setup, no active camera clients and original PocketPal packages retained. No radio settings changed; this APK was not re-tested in Airplane mode in this session. Native logging/privacy, full large-text coverage, forced model-failure recovery and stronger personality quality remain separately scoped. The final long-error layout was patched and compiled, without deliberately reinducing the timeout after final install.
+
+Private evidence is in /Users/ramn/Documents/Codex/2026-11-16/you/outputs/Companion personality device test.md. User proposed Lythri/LFM/Gemma variants for the next measured evaluation; these were recorded, not silently added or downloaded.
