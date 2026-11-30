@@ -5,18 +5,25 @@ import React, {
   useEffect,
   useRef,
 } from 'react';
-import {View, StyleSheet} from 'react-native';
+import {View, StyleSheet, AppState} from 'react-native';
+import {reaction} from 'mobx';
 import {observer} from 'mobx-react';
 import {ChatView, EmbeddedVideoView} from '../../components';
 import {PalSheet} from '../../components/PalsSheets';
 import {L10nContext, UserContext, safeAlert} from '../../utils';
-import {modelStore, palStore, ttsStore} from '../../store';
+import {asrStore, modelStore, palStore, ttsStore} from '../../store';
+import {useVoiceCapture} from '../../hooks';
 import {Pal} from '../../types/pal';
 import 'react-native-get-random-values';
 import {user as defaultUser} from '../../utils/chat';
 
 import {hasVideoCapability} from '../../utils/pal-capabilities';
 import {VideoPalTtsSession} from '../../utils/videoPalTts';
+import {
+  addVideoConversationTurn,
+  buildVideoQuestionPrompt,
+  type VideoConversationTurn,
+} from '../../utils/videoConversation';
 
 interface VideoPalScreenProps {
   activePal: Pal;
@@ -32,12 +39,90 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
   const [responseText, setResponseText] = useState('');
   const [promptText, setPromptText] = useState('What do you see?');
   const [captureInterval, setCaptureInterval] = useState(1000); // Default to 1 second
-  const [lastAnalysisTime, setLastAnalysisTime] = useState(0);
   const [isStoppingCamera, setIsStoppingCamera] = useState(false);
 
   // Refs invalidate callbacks synchronously when a camera run ends.
   const cameraActiveRef = useRef(false);
   const ttsSessionRef = useRef<VideoPalTtsSession | null>(null);
+  const lastAnalysisTimeRef = useRef(0);
+  const conversationRef = useRef<VideoConversationTurn[]>([]);
+  const previousObservationRef = useRef('');
+  const pendingQuestionRef = useRef<string | null>(null);
+  const pausedForSpeechRef = useRef(false);
+
+  // A user turn is a different instruction from the Video Pal's editable
+  // observation prompt. The next freshly captured frame answers this turn.
+  const submitQuestion = useCallback((text: string) => {
+    const question = text.trim();
+    if (!question || !cameraActiveRef.current) {
+      return;
+    }
+    pendingQuestionRef.current = question;
+    pausedForSpeechRef.current = false;
+    setResponseText(`You: ${question}`);
+  }, []);
+
+  const voiceCapture = useVoiceCapture({onTranscript: submitQuestion});
+
+  // Whisper's capture hook owns microphone teardown. A failed / silent
+  // capture must not leave camera observations paused indefinitely.
+  useEffect(
+    () =>
+      reaction(
+        () => asrStore.captureState,
+        state => {
+          if (state === 'idle' || state === 'error') {
+            pausedForSpeechRef.current = false;
+          }
+        },
+      ),
+    [],
+  );
+
+  const interruptVisualReply = useCallback(() => {
+    ttsSessionRef.current?.onError();
+    ttsSessionRef.current = null;
+    modelStore.abortActiveGeneration();
+    ttsStore.stop('video_user_question').catch(err => {
+      console.warn('[VideoPalScreen] Could not stop previous speech:', err);
+    });
+  }, []);
+
+  const handleHoldToTalkStart = useCallback(() => {
+    if (!asrStore.asrAvailable || !asrStore.isSelectedTierReady) {
+      safeAlert(
+        'Offline speech input not ready',
+        'Enable voice input and download a Whisper model in Settings, then try again.',
+        [{text: l10n.common.ok}],
+      );
+      return;
+    }
+    pausedForSpeechRef.current = true;
+    interruptVisualReply();
+    voiceCapture.start();
+  }, [interruptVisualReply, l10n, voiceCapture.start]);
+
+  const handleHoldToTalkEnd = useCallback(() => {
+    if (asrStore.captureState === 'recording') {
+      voiceCapture.stop();
+    } else if (asrStore.captureState === 'requesting_perm') {
+      // A very short press during Android's permission flow should not
+      // start recording later, after the user has released the button.
+      voiceCapture.cancel();
+      pausedForSpeechRef.current = false;
+    }
+  }, [voiceCapture.stop, voiceCapture.cancel]);
+
+  const handleTypedQuestion = useCallback(
+    (text: string) => {
+      if (!text.trim()) {
+        return;
+      }
+      interruptVisualReply();
+      submitQuestion(text);
+    },
+    [interruptVisualReply, submitQuestion],
+  );
 
   // State for pal sheet
   const [isPalSheetVisible, setIsPalSheetVisible] = useState(false);
@@ -56,6 +141,9 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
     return () => {
       const wasActive = cameraActiveRef.current;
       cameraActiveRef.current = false;
+      pausedForSpeechRef.current = false;
+      pendingQuestionRef.current = null;
+      voiceCapture.cancel();
       ttsSessionRef.current?.onError();
       ttsSessionRef.current = null;
       if (wasActive) {
@@ -158,6 +246,11 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
         return;
       }
 
+      conversationRef.current = [];
+      previousObservationRef.current = '';
+      pendingQuestionRef.current = null;
+      pausedForSpeechRef.current = false;
+      lastAnalysisTimeRef.current = 0;
       cameraActiveRef.current = true;
       setIsCameraActive(true);
     } catch (error) {
@@ -173,6 +266,9 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
   // Handle stopping the camera
   const handleStopCamera = useCallback(() => {
     cameraActiveRef.current = false;
+    pausedForSpeechRef.current = false;
+    pendingQuestionRef.current = null;
+    voiceCapture.cancel();
     ttsSessionRef.current?.onError();
     ttsSessionRef.current = null;
     setIsStoppingCamera(true);
@@ -190,6 +286,16 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
     setIsCameraActive(false);
     setIsStoppingCamera(false);
   }, []);
+
+  // Do not leave the camera or microphone running in the background.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'background' && cameraActiveRef.current) {
+        handleStopCamera();
+      }
+    });
+    return () => sub.remove();
+  }, [handleStopCamera]);
 
   // Callback handler for opening pal sheet
   const handleOpenPalSheet = useCallback((_pal: Pal) => {
@@ -219,66 +325,95 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
     [activeVideoPal],
   );
 
-  // Handle image capture from the video stream
+  // Frame capture continues while the camera is open, but only one vision
+  // inference runs at a time. A spoken question takes priority over captions.
   const handleImageCapture = useCallback(
     async (imageBase64: string) => {
-      // Don't process if we're stopping the camera
       if (!cameraActiveRef.current || isStoppingCamera) {
         return;
       }
-
-      // Throttle analysis to avoid overwhelming the model
-      const now = Date.now();
-      if (now - lastAnalysisTime < captureInterval) {
+      if (
+        pausedForSpeechRef.current ||
+        asrStore.captureState === 'recording' ||
+        asrStore.captureState === 'requesting_perm' ||
+        asrStore.captureState === 'transcribing'
+      ) {
         return;
       }
-
       if (modelStore.isGenerationBusy) {
         return;
       }
 
-      setLastAnalysisTime(now);
-
-      // Clear the previous response text before starting a new analysis
+      const now = Date.now();
+      const userQuestion = pendingQuestionRef.current;
+      if (
+        !userQuestion &&
+        now - lastAnalysisTimeRef.current < captureInterval
+      ) {
+        return;
+      }
+      lastAnalysisTimeRef.current = now;
+      pendingQuestionRef.current = null;
       setResponseText('');
 
-      // Get the system prompt from the active VideoPal
       const systemPrompt = activeVideoPal?.systemPrompt || '';
+      const prompt = userQuestion
+        ? buildVideoQuestionPrompt(
+            userQuestion,
+            conversationRef.current,
+            previousObservationRef.current,
+          )
+        : promptText;
 
-      // TTS is a downstream consumer of text: the Video Pal speaks its
-      // generated reply the same way text Pals do (see VideoPalTtsSession).
+      // Keep the existing Video Pal voice implementation; it is only
+      // fed tokens from this single, current generation.
+      ttsSessionRef.current?.onError();
       const ttsSession = new VideoPalTtsSession(
         activeVideoPal != null && activeVideoPal.voiceEnabled !== false,
       );
-
       ttsSessionRef.current = ttsSession;
       const isCurrent = () =>
         cameraActiveRef.current && ttsSessionRef.current === ttsSession;
 
       try {
-        // Start the completion with the base64 image using the user-editable prompt
         await modelStore.startImageCompletion({
-          prompt: promptText,
-          image_path: imageBase64, // Now passing base64 data URL instead of file path
+          prompt,
+          image_path: imageBase64,
           systemMessage: systemPrompt,
           onToken: token => {
-            // Only update response text if we're not stopping the camera
             if (isCurrent()) {
               setResponseText(prev => prev + token);
               ttsSession.onToken(token);
             }
           },
           onComplete: text => {
-            // This is called when the entire completion is done
-            // We don't need to set the text again as we've been building it token by token
-            if (isCurrent()) {
-              ttsSession.onComplete(text);
+            if (!isCurrent()) {
+              return;
+            }
+            ttsSession.onComplete(text);
+            if (!text?.trim()) {
+              return;
+            }
+            if (userQuestion) {
+              conversationRef.current = addVideoConversationTurn(
+                conversationRef.current,
+                'user',
+                userQuestion,
+              );
+              conversationRef.current = addVideoConversationTurn(
+                conversationRef.current,
+                'assistant',
+                text,
+              );
+            } else {
+              previousObservationRef.current = text;
             }
           },
           onError: error => {
             console.error('Error processing image:', error);
             if (isCurrent()) {
               ttsSession.onError();
+              setResponseText('Could not analyze the image. Please try again.');
             }
           },
         });
@@ -286,16 +421,11 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
         console.error('Error processing image:', error);
         if (isCurrent()) {
           ttsSession.onError();
+          setResponseText('Could not analyze the image. Please try again.');
         }
       }
     },
-    [
-      promptText,
-      captureInterval,
-      lastAnalysisTime,
-      activeVideoPal,
-      isStoppingCamera,
-    ],
+    [promptText, captureInterval, activeVideoPal, isStoppingCamera],
   );
 
   // Render the chat view with embedded camera when active
@@ -311,6 +441,10 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
               captureInterval={captureInterval}
               onCaptureIntervalChange={handleCaptureIntervalChange}
               responseText={responseText}
+              onHoldToTalkStart={handleHoldToTalkStart}
+              onHoldToTalkEnd={handleHoldToTalkEnd}
+              onQuestionSubmit={handleTypedQuestion}
+              voiceCaptureState={asrStore.captureState}
             />
           </View>
         ) : (
