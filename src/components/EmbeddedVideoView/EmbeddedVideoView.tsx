@@ -2,6 +2,8 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   View,
   TouchableOpacity,
+  Pressable,
+  TextInput,
   Text,
   ActivityIndicator,
   Platform,
@@ -34,6 +36,10 @@ interface EmbeddedVideoViewProps {
   captureInterval: number;
   onCaptureIntervalChange: (interval: number) => void;
   responseText?: string;
+  onHoldToTalkStart?: () => void;
+  onHoldToTalkEnd?: () => void;
+  onQuestionSubmit?: (question: string) => void;
+  voiceCaptureState?: string;
 }
 
 export const EmbeddedVideoView = observer(
@@ -43,6 +49,10 @@ export const EmbeddedVideoView = observer(
     captureInterval,
     onCaptureIntervalChange,
     responseText,
+    onHoldToTalkStart,
+    onHoldToTalkEnd,
+    onQuestionSubmit,
+    voiceCaptureState,
   }: EmbeddedVideoViewProps) => {
     const theme = useTheme();
     const styles = createStyles({theme});
@@ -51,6 +61,14 @@ export const EmbeddedVideoView = observer(
     const [cameraPosition, setCameraPosition] =
       useState<CameraPosition>('back');
     const [isCapturing, setIsCapturing] = useState(false);
+    const [questionText, setQuestionText] = useState('');
+    const submitQuestion = useCallback(() => {
+      const question = questionText.trim();
+      if (question) {
+        onQuestionSubmit?.(question);
+        setQuestionText('');
+      }
+    }, [onQuestionSubmit, questionText]);
     const camera = useRef<Camera>(null);
     const devices = useCameraDevices();
     const device: CameraDevice | undefined =
@@ -222,6 +240,63 @@ export const EmbeddedVideoView = observer(
             </ResponseBubble>
           </View>
         ) : null}
+
+        {/* Android-only conversation composer; camera stays visible while speaking. */}
+        {Platform.OS === 'android' && (
+          <View style={styles.questionBar}>
+            <TextInput
+              testID="video-question-input"
+              value={questionText}
+              onChangeText={setQuestionText}
+              onSubmitEditing={submitQuestion}
+              placeholder="Ask about what you see…"
+              placeholderTextColor="#ccc"
+              returnKeyType="send"
+              style={styles.questionInput}
+              accessibilityLabel="Ask a question about the camera"
+            />
+            <TouchableOpacity
+              testID="video-question-send"
+              accessibilityLabel="Send visual question"
+              accessibilityRole="button"
+              disabled={!questionText.trim()}
+              onPress={submitQuestion}
+              style={styles.questionAction}>
+              <Icon name="send" size={22} color="#fff" />
+            </TouchableOpacity>
+            <Pressable
+              testID="video-hold-to-talk"
+              accessibilityRole="button"
+              accessibilityLabel="Hold to talk about the camera"
+              onPressIn={onHoldToTalkStart}
+              onPressOut={onHoldToTalkEnd}
+              style={[
+                styles.questionAction,
+                voiceCaptureState === 'recording' && styles.recordingButton,
+              ]}>
+              <Icon
+                name={voiceCaptureState === 'recording' ? 'microphone' : 'microphone-outline'}
+                size={24}
+                color="#fff"
+              />
+            </Pressable>
+          </View>
+        )}
+        {Platform.OS === 'android' &&
+          voiceCaptureState &&
+          voiceCaptureState !== 'idle' && (
+            <Text style={styles.voiceStatus} testID="video-voice-status">
+              {voiceCaptureState === 'recording'
+                ? 'Listening — release to send'
+                : voiceCaptureState === 'transcribing'
+                  ? 'Transcribing locally…'
+                  : voiceCaptureState === 'requesting_perm'
+                    ? 'Starting microphone…'
+                    : voiceCaptureState === 'error'
+                      ? 'Could not capture speech. Try again.'
+                      : ''}
+            </Text>
+          )}
 
         {/* Interval controls */}
         <View style={styles.intervalControlsContainer}>
