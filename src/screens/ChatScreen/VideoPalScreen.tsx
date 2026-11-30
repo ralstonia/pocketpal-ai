@@ -151,7 +151,7 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
         modelStore.abortActiveGeneration();
       }
     };
-  }, [activeVideoPal?.id]);
+  }, [activeVideoPal?.id, voiceCapture.cancel]);
 
   // Initialize captureInterval from the active VideoPal
   useEffect(() => {
@@ -287,7 +287,7 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
     setResponseText('');
     setIsCameraActive(false);
     setIsStoppingCamera(false);
-  }, []);
+  }, [voiceCapture.cancel]);
 
   // Do not leave the camera or microphone running in the background.
   useEffect(() => {
