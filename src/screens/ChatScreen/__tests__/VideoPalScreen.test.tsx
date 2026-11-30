@@ -229,6 +229,52 @@ describe('VideoPalScreen', () => {
       delete (modelStore as any).startImageCompletion;
     });
 
+    it('routes typed questions through current frames and remembers the answers', async () => {
+      let completion: any;
+      (modelStore as any).startImageCompletion = jest.fn(async params => {
+        completion = params;
+      });
+      const {getByLabelText, getByTestId, UNSAFE_root} = openCamera();
+      fireEvent.press(getByLabelText('Start video analysis'));
+      await waitFor(() => expect(getByTestId('close-button')).toBeTruthy());
+
+      const cameraProps = () =>
+        UNSAFE_root.findAll(
+          node => typeof node.props.onCapture === 'function',
+        )[0].props;
+
+      act(() => {
+        cameraProps().onQuestionSubmit('Are the onions translucent enough?');
+      });
+      await act(async () => {
+        await cameraProps().onCapture('data:first-current-frame');
+      });
+      expect((modelStore as any).startImageCompletion).toHaveBeenCalledWith(
+        expect.objectContaining({
+          image_path: 'data:first-current-frame',
+          prompt: expect.stringContaining('Are the onions translucent enough?'),
+        }),
+      );
+
+      act(() => {
+        completion.onComplete('Almost. Stir another minute.');
+      });
+      act(() => {
+        cameraProps().onQuestionSubmit("I'm making biryani. Better now?");
+      });
+      await act(async () => {
+        await cameraProps().onCapture('data:second-current-frame');
+      });
+
+      expect((modelStore as any).startImageCompletion).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          image_path: 'data:second-current-frame',
+          prompt: expect.stringContaining('Assistant: Almost. Stir another minute.'),
+        }),
+      );
+      expect(completion.prompt).toContain("I'm making biryani. Better now?");
+    });
+
     it('closing the camera aborts the running generation', async () => {
       const {getByLabelText, getByTestId} = openCamera();
       fireEvent.press(getByLabelText('Start video analysis'));
