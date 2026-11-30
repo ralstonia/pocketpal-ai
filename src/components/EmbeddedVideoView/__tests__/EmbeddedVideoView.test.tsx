@@ -404,7 +404,10 @@ describe('EmbeddedVideoView', () => {
         </L10nContext.Provider>,
       );
 
-      fireEvent.changeText(getByTestId('video-question-input'), 'Are these onions ready?');
+      fireEvent.changeText(
+        getByTestId('video-question-input'),
+        'Are these onions ready?',
+      );
       fireEvent.press(getByTestId('video-question-send'));
       expect(onQuestionSubmit).toHaveBeenCalledWith('Are these onions ready?');
       expect(getByTestId('video-question-input').props.value).toBe('');

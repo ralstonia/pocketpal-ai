@@ -63,7 +63,11 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
     setResponseText(`You: ${question}`);
   }, []);
 
-  const voiceCapture = useVoiceCapture({onTranscript: submitQuestion});
+  const {
+    start: startVoiceCapture,
+    stop: stopVoiceCapture,
+    cancel: cancelVoiceCapture,
+  } = useVoiceCapture({onTranscript: submitQuestion});
 
   // Whisper's capture hook owns microphone teardown. A failed / silent
   // capture must not leave camera observations paused indefinitely.
@@ -100,19 +104,19 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
     }
     pausedForSpeechRef.current = true;
     interruptVisualReply();
-    voiceCapture.start();
-  }, [interruptVisualReply, l10n, voiceCapture.start]);
+    startVoiceCapture();
+  }, [interruptVisualReply, l10n, startVoiceCapture]);
 
   const handleHoldToTalkEnd = useCallback(() => {
     if (asrStore.captureState === 'recording') {
-      voiceCapture.stop();
+      stopVoiceCapture();
     } else if (asrStore.captureState === 'requesting_perm') {
       // A very short press during Android's permission flow should not
       // start recording later, after the user has released the button.
-      voiceCapture.cancel();
+      cancelVoiceCapture();
       pausedForSpeechRef.current = false;
     }
-  }, [voiceCapture.stop, voiceCapture.cancel]);
+  }, [stopVoiceCapture, cancelVoiceCapture]);
 
   const handleTypedQuestion = useCallback(
     (text: string) => {
@@ -144,14 +148,14 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
       cameraActiveRef.current = false;
       pausedForSpeechRef.current = false;
       pendingQuestionRef.current = null;
-      voiceCapture.cancel();
+      cancelVoiceCapture();
       ttsSessionRef.current?.onError();
       ttsSessionRef.current = null;
       if (wasActive) {
         modelStore.abortActiveGeneration();
       }
     };
-  }, [activeVideoPal?.id, voiceCapture.cancel]);
+  }, [activeVideoPal?.id, cancelVoiceCapture]);
 
   // Initialize captureInterval from the active VideoPal
   useEffect(() => {
@@ -270,7 +274,7 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
     cameraActiveRef.current = false;
     pausedForSpeechRef.current = false;
     pendingQuestionRef.current = null;
-    voiceCapture.cancel();
+    cancelVoiceCapture();
     ttsSessionRef.current?.onError();
     ttsSessionRef.current = null;
     setIsStoppingCamera(true);
@@ -287,7 +291,7 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
     setResponseText('');
     setIsCameraActive(false);
     setIsStoppingCamera(false);
-  }, [voiceCapture.cancel]);
+  }, [cancelVoiceCapture]);
 
   // Do not leave the camera or microphone running in the background.
   useEffect(() => {

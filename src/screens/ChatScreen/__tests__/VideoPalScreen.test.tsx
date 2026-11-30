@@ -269,7 +269,9 @@ describe('VideoPalScreen', () => {
       expect((modelStore as any).startImageCompletion).toHaveBeenLastCalledWith(
         expect.objectContaining({
           image_path: 'data:second-current-frame',
-          prompt: expect.stringContaining('Assistant: Almost. Stir another minute.'),
+          prompt: expect.stringContaining(
+            'Assistant: Almost. Stir another minute.',
+          ),
         }),
       );
       expect(completion.prompt).toContain("I'm making biryani. Better now?");

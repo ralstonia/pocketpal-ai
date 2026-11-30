@@ -35,7 +35,10 @@ export const buildVideoQuestionPrompt = (
 ): string => {
   const history = turns
     .slice(-MAX_TURNS)
-    .map(turn => `${turn.role === 'user' ? 'User' : 'Assistant'}: ${turn.text.slice(0, MAX_TURN_CHARS)}`)
+    .map(
+      turn =>
+        `${turn.role === 'user' ? 'User' : 'Assistant'}: ${turn.text.slice(0, MAX_TURN_CHARS)}`,
+    )
     .join('\n');
   const observation = previousObservation.trim().slice(0, MAX_TURN_CHARS);
 

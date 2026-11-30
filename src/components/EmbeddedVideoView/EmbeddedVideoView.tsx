@@ -177,7 +177,14 @@ export const EmbeddedVideoView = observer(
       return () => {
         stopCapturing();
       };
-    }, [hasPermission, device, captureInterval, capturePaused, startCapturing, stopCapturing]);
+    }, [
+      hasPermission,
+      device,
+      captureInterval,
+      capturePaused,
+      startCapturing,
+      stopCapturing,
+    ]);
 
     const toggleCameraPosition = useCallback(() => {
       setCameraPosition(current => (current === 'back' ? 'front' : 'back'));
@@ -277,7 +284,11 @@ export const EmbeddedVideoView = observer(
                 voiceCaptureState === 'recording' && styles.recordingButton,
               ]}>
               <Icon
-                name={voiceCaptureState === 'recording' ? 'microphone' : 'microphone-outline'}
+                name={
+                  voiceCaptureState === 'recording'
+                    ? 'microphone'
+                    : 'microphone-outline'
+                }
                 size={24}
                 color="#fff"
               />
