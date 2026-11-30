@@ -40,6 +40,7 @@ interface EmbeddedVideoViewProps {
   onHoldToTalkEnd?: () => void;
   onQuestionSubmit?: (question: string) => void;
   voiceCaptureState?: string;
+  capturePaused?: boolean;
 }
 
 export const EmbeddedVideoView = observer(
@@ -53,6 +54,7 @@ export const EmbeddedVideoView = observer(
     onHoldToTalkEnd,
     onQuestionSubmit,
     voiceCaptureState,
+    capturePaused = false,
   }: EmbeddedVideoViewProps) => {
     const theme = useTheme();
     const styles = createStyles({theme});
@@ -168,14 +170,14 @@ export const EmbeddedVideoView = observer(
 
     // Start capturing frames at the specified interval
     useEffect(() => {
-      if (hasPermission && device) {
+      if (hasPermission && device && !capturePaused) {
         startCapturing();
       }
 
       return () => {
         stopCapturing();
       };
-    }, [hasPermission, device, captureInterval, startCapturing, stopCapturing]);
+    }, [hasPermission, device, captureInterval, capturePaused, startCapturing, stopCapturing]);
 
     const toggleCameraPosition = useCallback(() => {
       setCameraPosition(current => (current === 'back' ? 'front' : 'back'));
