@@ -454,6 +454,10 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
               onHoldToTalkEnd={handleHoldToTalkEnd}
               onQuestionSubmit={handleTypedQuestion}
               voiceCaptureState={asrStore.captureState}
+              capturePaused={
+                asrStore.captureState !== 'idle' &&
+                asrStore.captureState !== 'error'
+              }
             />
           </View>
         ) : (
