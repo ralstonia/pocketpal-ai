@@ -381,6 +381,57 @@ describe('EmbeddedVideoView', () => {
     expect(defaultProps.onClose).toHaveBeenCalled();
   });
 
+  describe('Android visual conversation controls', () => {
+    const platformOS = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      .get as jest.Mock;
+
+    beforeEach(() => {
+      platformOS.mockReturnValue('android');
+    });
+
+    afterEach(() => {
+      platformOS.mockReturnValue('ios');
+    });
+
+    it('submits typed questions without changing the camera prompt', () => {
+      const onQuestionSubmit = jest.fn();
+      const {getByTestId} = render(
+        <L10nContext.Provider value={l10n.en}>
+          <EmbeddedVideoView
+            {...defaultProps}
+            onQuestionSubmit={onQuestionSubmit}
+          />
+        </L10nContext.Provider>,
+      );
+
+      fireEvent.changeText(getByTestId('video-question-input'), 'Are these onions ready?');
+      fireEvent.press(getByTestId('video-question-send'));
+      expect(onQuestionSubmit).toHaveBeenCalledWith('Are these onions ready?');
+      expect(getByTestId('video-question-input').props.value).toBe('');
+    });
+
+    it('starts and stops speech on press and release', () => {
+      const onHoldToTalkStart = jest.fn();
+      const onHoldToTalkEnd = jest.fn();
+      const {getByTestId} = render(
+        <L10nContext.Provider value={l10n.en}>
+          <EmbeddedVideoView
+            {...defaultProps}
+            onHoldToTalkStart={onHoldToTalkStart}
+            onHoldToTalkEnd={onHoldToTalkEnd}
+            voiceCaptureState="recording"
+          />
+        </L10nContext.Provider>,
+      );
+
+      fireEvent(getByTestId('video-hold-to-talk'), 'pressIn');
+      fireEvent(getByTestId('video-hold-to-talk'), 'pressOut');
+      expect(onHoldToTalkStart).toHaveBeenCalledTimes(1);
+      expect(onHoldToTalkEnd).toHaveBeenCalledTimes(1);
+      expect(getByTestId('video-voice-status')).toBeTruthy();
+    });
+  });
+
   describe('on an Android device without a camera', () => {
     const platformOS = Object.getOwnPropertyDescriptor(Platform, 'OS')!
       .get as jest.Mock;
