@@ -47,6 +47,7 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
   const lastAnalysisTimeRef = useRef(0);
   const conversationRef = useRef<VideoConversationTurn[]>([]);
   const previousObservationRef = useRef('');
+  const userReplyHoldUntilRef = useRef(0);
   const pendingQuestionRef = useRef<string | null>(null);
   const pausedForSpeechRef = useRef(false);
 
@@ -248,6 +249,7 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
 
       conversationRef.current = [];
       previousObservationRef.current = '';
+      userReplyHoldUntilRef.current = 0;
       pendingQuestionRef.current = null;
       pausedForSpeechRef.current = false;
       lastAnalysisTimeRef.current = 0;
@@ -348,7 +350,8 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
       const userQuestion = pendingQuestionRef.current;
       if (
         !userQuestion &&
-        now - lastAnalysisTimeRef.current < captureInterval
+        (now - lastAnalysisTimeRef.current < captureInterval ||
+          now < userReplyHoldUntilRef.current)
       ) {
         return;
       }
@@ -391,10 +394,16 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
               return;
             }
             ttsSession.onComplete(text);
+            if (text?.trim()) {
+              setResponseText(text);
+            }
             if (!text?.trim()) {
               return;
             }
             if (userQuestion) {
+              // Give the user time to hear/read the answer and reply before
+              // another automatic visual observation replaces it.
+              userReplyHoldUntilRef.current = Date.now() + 10000;
               conversationRef.current = addVideoConversationTurn(
                 conversationRef.current,
                 'user',
